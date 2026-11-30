@@ -1,0 +1,10 @@
+# Cloudflare previews use the bundled output of the default Aspen build.
+# The worker-deploy branch has its own production wrangler.json.
+name = "aspen"
+main = "./dist/server/index.js"
+compatibility_date = "2026-10-01"
+compatibility_flags = ["nodejs_compat"]
+previews = {}
+
+[assets]
+directory = "./dist/client"
