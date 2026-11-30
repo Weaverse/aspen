@@ -92,7 +92,7 @@ both implementations as independent wishlist buttons.
    the default list; other lists are managed in the wishlist UI.
 5. Appearance comes from the server request to
    `https://wishlist-edge.themivo.com/storefront/v1/shops/{shop}/config?locale={locale}`
-   with the storefront origin. It has a 30-second cache and is normalized
+   with the storefront origin. It has a five-second cache and is normalized
    separately from private wishlist data. A failed config read uses Aspen's
    UI defaults; it does not migrate data or change the provider.
 6. Themivo errors (`feature_disabled`, `login_required`, `forbidden`,
