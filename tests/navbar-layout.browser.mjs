@@ -12,14 +12,23 @@ const headerSource = await readFile(
   "utf8",
 );
 const logoSource = await readFile(`${root}app/components/logo.tsx`, "utf8");
+const controls = await Promise.all(
+  [
+    "layout/cart-drawer.tsx",
+    "layout/navbar-count.tsx",
+    "wishlist/themivo-wishlist-entry.tsx",
+  ].map((path) => readFile(`${root}app/components/${path}`, "utf8")),
+);
 const stylesheet = await compile(
   await readFile(`${root}app/styles/app.css`, "utf8"),
   { base: `${root}app/styles`, onDependency: () => undefined },
 );
 const css = stylesheet.build(
-  [...`${headerSource}\n${logoSource}`.matchAll(/"([^"\n]+)"/g)].flatMap(
-    (match) => match[1].split(/\s+/),
-  ),
+  [
+    ...[headerSource, logoSource, ...controls]
+      .join("\n")
+      .matchAll(/"([^"\n]+)"/g),
+  ].flatMap((match) => match[1].split(/\s+/)),
 );
 const bundle = await build({
   stdin: {
@@ -38,7 +47,7 @@ const bundle = await build({
         builder.onResolve(
           {
             filter:
-              /^@weaverse\/hydrogen\/react-router$|^@shopify\/hydrogen$|^@phosphor-icons\/react$|^react-router$|^react-use\/esm\/useWindowScroll$|^~\/components\/link$|^~\/hooks\/use-shop-menu$|^\.\/cart-drawer$|^\.\/desktop-menu$|^\.\/mobile-menu$|^\.\/predictive-search\//,
+              /^@weaverse\/hydrogen\/react-router$|^@shopify\/hydrogen$|^react-router$|^react-use\/esm\/useWindowScroll$|^~\/components\/link$|^~\/hooks\/use-shop-menu$|^\.\/cart-drawer$|^\.\/themivo-wishlist-dialog$|^\.\/wishlist-provider$|^~\/hooks\/use-themivo-translation$|^\.\/desktop-menu$|^\.\/mobile-menu$|^\.\/predictive-search\//,
           },
           ({ path }) => ({ path, namespace: "navbar-fixture" }),
         );
@@ -47,13 +56,15 @@ const bundle = await build({
           ({ path }) => {
             const modules = {
               "@weaverse/hydrogen/react-router": `export const useThemeSettings=()=>window.settings;export const useTranslation=()=>({t:k=>k});`,
-              "react-router": `export const useLocation=()=>({pathname:'/'});export const useRouteError=()=>null;export const useRouteLoaderData=()=>({});export const Await=({children})=>children(false);`,
+              "react-router": `export const useLocation=()=>({pathname:'/'});export const useRouteError=()=>null;export const useRouteLoaderData=()=>({themivoAppearance:window.settings.themivoAppearance});export const Await=({children})=>children(false);`,
               "react-use/esm/useWindowScroll": `export default ()=>({y:0});`,
               "~/hooks/use-shop-menu": `export const useShopMenu=()=>({shopName:'Aspen'});`,
               "~/components/link": `export const Link=({to,prefetch,...props})=><a href={to} {...props}/>;export default Link;`,
-              "@phosphor-icons/react": `export const UserIcon=props=><svg {...props}/>;`,
               "@shopify/hydrogen": `export const Image=({data,sizes,...props})=><img src={data.url} {...props}/>;`,
-              "./cart-drawer": `export const CartDrawer=()=> <button aria-label="Open cart" className="size-5"/>;`,
+              "./cart-drawer": `import {ShoppingBagIcon} from '@phosphor-icons/react'; import {NavbarCount} from './app/components/layout/navbar-count'; export const CartDrawer=()=> <button aria-label="Open cart" className="relative size-5"><ShoppingBagIcon className="size-5"/><NavbarCount count={window.settings.cartCount??0}/></button>;`,
+              "./themivo-wishlist-dialog": `export const ThemivoWishlistDialog=({label,triggerClassName,children})=><button aria-label={label} className={triggerClassName}>{children}</button>;`,
+              "./wishlist-provider": `export const useWishlist=()=>({themivo:window.settings.wishlistCount!=null,count:window.settings.wishlistCount??0});`,
+              "~/hooks/use-themivo-translation": `export const useThemivoTranslation=()=>key=>key;`,
               "./desktop-menu": `export const DesktopMenu=()=> <nav aria-label="Desktop menu">Menu</nav>;`,
               "./mobile-menu": `export const MobileMenu=()=> <button aria-label="Open menu" className="size-5"/>;`,
               "./predictive-search/search-mobile": `export const PredictiveSearchButtonMobile=()=> <button aria-label="Open search" className="size-5 navbar:hidden"/>;`,
@@ -209,6 +220,67 @@ test("compact navbar keeps hamburger and centered logo with desktop search at 10
       });
       expect(offset).toBeLessThan(1);
     }
+  } finally {
+    await browser.close();
+  }
+});
+
+test("Header keeps Wishlist last and attaches the count to the Wishlist action", async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    await page.setContent(`<style>${css}</style><div id="root"></div>`);
+    await page.addScriptTag({ content: bundle.outputFiles[0].text });
+    for (const [width, gap] of [
+      [320, 12],
+      [430, 12],
+      [834, 16],
+      [1720, 16],
+    ]) {
+      await page.setViewportSize({ width, height: 900 });
+      for (const wishlistCount of [0, 1, 20, 1234]) {
+        await page.evaluate((settings) => window.renderHeader(settings), {
+          designSystemPreset: "aspen-2026",
+          headerWidth: "full",
+          cartCount: 89,
+          wishlistCount,
+        });
+        const account = page.getByRole("link", {
+          name: "navigation.account",
+        });
+        const cart = page.getByRole("button", { name: "Open cart" });
+        const wishlist = page.getByRole("link", { name: /^wishlist.open/ });
+        const badge = wishlist.locator(".navbar-count");
+        if (wishlistCount > 0) {
+          await expect(badge).toHaveText(String(wishlistCount));
+        } else {
+          await expect(badge).toHaveCount(0);
+        }
+        await expect(cart.locator(".navbar-count")).toHaveText("89");
+        const accountBox = await account.boundingBox();
+        const cartBox = await cart.boundingBox();
+        const wishlistBox = await wishlist.boundingBox();
+        expect(cartBox.x - accountBox.x - accountBox.width).toBeCloseTo(gap);
+        expect(wishlistBox.x - cartBox.x - cartBox.width).toBeCloseTo(gap);
+        expect(wishlistBox.width).toBe(20);
+        if (wishlistCount > 0) {
+          const box = await badge.boundingBox();
+          expect(box.x + box.width).toBeLessThanOrEqual(width);
+          expect(box.x + box.width - wishlistBox.x).toBeCloseTo(29);
+        }
+      }
+    }
+    await page.evaluate(() =>
+      window.renderHeader({
+        designSystemPreset: "aspen-2026",
+        headerWidth: "stretch",
+        wishlistCount: 20,
+        themivoAppearance: { showHeaderCount: false, wishlistMode: "drawer" },
+      }),
+    );
+    const drawerTrigger = page.getByRole("button", { name: "wishlist.title" });
+    await expect(drawerTrigger).toBeVisible();
+    await expect(drawerTrigger.locator(".navbar-count")).toHaveCount(0);
   } finally {
     await browser.close();
   }

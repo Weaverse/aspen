@@ -126,8 +126,15 @@ export function CartLineItem({
                 />
               </div>
 
-              {/* Variant Information */}
-              <CartLineOptions selectedOptions={selectedOptions} showSize />
+              <div className="flex items-start gap-2">
+                <div className="min-w-0 flex-1 wrap-anywhere">
+                  <CartLineOptions selectedOptions={selectedOptions} showSize />
+                </div>
+                <SaveCartLineForLater
+                  line={line}
+                  className="min-w-0 flex-1 items-end text-right"
+                />
+              </div>
             </div>
 
             <div className="flex flex-col items-start gap-4">
@@ -137,8 +144,6 @@ export function CartLineItem({
                 line={line}
               />
               <SubscriptionLineItem line={line as any} />
-
-              <SaveCartLineForLater line={line} />
 
               {/* Quantity and Pricing */}
               <div className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-1">

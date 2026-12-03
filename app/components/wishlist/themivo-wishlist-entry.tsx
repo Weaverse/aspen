@@ -44,11 +44,14 @@ export function ThemivoWishlistEntry({
           "fixed z-40 size-12 rounded-full border border-line-subtle bg-background shadow-md",
           WISHLIST_POSITION_CLASSES[position],
         ]
-      : "relative h-5 gap-0",
+      : "relative size-5 shrink-0",
   );
   const icon = (
     <>
-      <WishlistIcon className="size-5 shrink-0" fallback="bookmark" />
+      <WishlistIcon
+        className="size-5 shrink-0"
+        fallback={floating ? "bookmark" : "heart"}
+      />
       {showCount && <NavbarCount count={count} />}
     </>
   );
@@ -70,9 +73,7 @@ export function ThemivoWishlistEntry({
         </ThemivoWishlistDialog>
       )}
       {!floating && (
-        <span role="status" className="sr-only">
-          {error ? t(error) : ""}
-        </span>
+        <output className="sr-only">{error ? t(error) : ""}</output>
       )}
     </>
   );

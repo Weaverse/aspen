@@ -94,19 +94,10 @@ export function Header() {
           ? [
               "border-transparent bg-transparent",
               "text-(--color-transparent-header-text)",
-              "[&_.cart-count]:text-(--color-header-text)",
-              "[&_.cart-count]:bg-(--color-transparent-header-text)",
-              "hover:[&_.cart-count]:bg-(--color-header-text)",
-              "hover:[&_.cart-count]:text-(--color-transparent-header-text)",
               "[&_.main-logo]:opacity-0",
               "[&_.transparent-logo]:opacity-100",
             ]
-          : [
-              "[&_.cart-count]:text-(--color-header-bg)",
-              "[&_.cart-count]:bg-(--color-header-text)",
-              "[&_.main-logo]:opacity-100",
-              "[&_.transparent-logo]:opacity-0",
-            ],
+          : ["[&_.main-logo]:opacity-100", "[&_.transparent-logo]:opacity-0"],
       )}
     >
       <div
@@ -145,13 +136,18 @@ export function Header() {
           </div>
         ) : null}
 
-        <div className="z-1 col-start-3 row-start-1 flex items-center gap-4 justify-self-end">
+        <div
+          className={cn(
+            "z-1 col-start-3 row-start-1 flex items-center gap-3 justify-self-end sm:gap-4",
+            headerWidth === "full" && "has-[.navbar-count]:pr-2.25",
+          )}
+        >
           {!isCompactDesktop ? (
             <PredictiveSearchButtonDesktop setIsSearchOpen={setIsSearchOpen} />
           ) : null}
-          <ThemivoWishlistEntry />
-          <AccountLink className="relative flex size-5 items-center justify-center before:absolute before:-inset-2" />
+          <AccountLink className="relative flex size-5 shrink-0 items-center justify-center before:absolute before:-inset-2" />
           <CartDrawer />
+          <ThemivoWishlistEntry />
         </div>
       </div>
     </header>

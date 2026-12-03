@@ -321,7 +321,7 @@ function ItemFields({
   );
 }
 
-function ListForm({
+export function ListForm({
   intent,
   label,
   listId,
@@ -476,7 +476,7 @@ function WishlistShareLinks({ path }: { path: string }) {
   );
 }
 
-function WishlistSuggestions({
+export function WishlistSuggestions({
   products,
 }: {
   products: Awaited<ReturnType<typeof loader>>["suggestions"];

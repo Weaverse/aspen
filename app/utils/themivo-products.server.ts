@@ -14,6 +14,7 @@ export async function hydrateThemivoItems(
   storefront: AppLoadContext["storefront"],
   items: ThemivoItem[],
   hiddenPrices: string[],
+  { savedForLater = false }: { savedForLater?: boolean } = {},
 ) {
   if (!items.length) {
     return [];
@@ -73,15 +74,38 @@ export async function hydrateThemivoItems(
           savedVariant && "selectedOptions" in savedVariant
             ? savedVariant.selectedOptions
             : undefined,
+        resolvedVariantId: variant?.id ?? null,
+        swatches: product.options.flatMap(({ name, optionValues }) =>
+          optionValues.flatMap(({ name: value, swatch }) =>
+            swatch?.color || swatch?.image?.previewImage
+              ? [
+                  {
+                    name,
+                    value,
+                    color: swatch.color,
+                    image: swatch.image?.previewImage,
+                    selected:
+                      variant?.selectedOptions?.some(
+                        (option) =>
+                          option.name === name && option.value === value,
+                      ) ?? false,
+                  },
+                ]
+              : [],
+          ),
+        ),
         price: hidden.has(item.productId) ? null : (variant?.price ?? null),
         compareAtPrice: hidden.has(item.productId)
           ? null
           : (variant?.compareAtPrice ?? null),
+        needsSellingPlanSelection: Boolean(
+          variant?.availableForSale && product.requiresSellingPlan,
+        ),
         merchandiseId:
           variant?.availableForSale && !product.requiresSellingPlan
             ? variant.id
             : null,
-        quantity: item.quantity ?? 1,
+        quantity: savedForLater ? (item.quantity ?? 1) : 1,
       },
     ];
   });
@@ -96,12 +120,14 @@ export const WISHLIST_PRODUCTS = gql(`
         title
         handle
         requiresSellingPlan
+        options { name optionValues { name swatch { color image { previewImage { url altText width height } } } } }
         featuredImage { url altText width height }
         selectedOrFirstAvailableVariant {
           id
           availableForSale
           price { amount currencyCode }
           compareAtPrice { amount currencyCode }
+          selectedOptions { name value }
         }
       }
       ... on ProductVariant {

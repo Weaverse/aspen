@@ -570,11 +570,18 @@ export async function changeThemivoList(context: Context, form: FormData) {
       if (!name || name.length > 80) {
         throw new ThemivoError("bad_request", 400);
       }
-      await mutate(context, shopper, intent === "create" ? "/lists" : path, {
-        method: intent === "create" ? "POST" : "PATCH",
-        body: { name },
-      });
-      return {};
+      const result = await mutate(
+        context,
+        shopper,
+        intent === "create" ? "/lists" : path,
+        {
+          method: intent === "create" ? "POST" : "PATCH",
+          body: { name },
+        },
+      );
+      return intent === "create"
+        ? { createdListId: (result as { listId?: string } | null)?.listId }
+        : {};
     }
     case "delete":
       await mutate(context, shopper, path, { method: "DELETE" });
@@ -704,6 +711,237 @@ async function savedCartList(context: Context, shopper: Shopper) {
   );
 }
 
+export async function changeThemivoWishlistPageItems(
+  context: Context,
+  form: FormData,
+  savedListName: string | undefined,
+  resolveVariants: (
+    items: ThemivoItem[],
+  ) => Promise<Map<string, string | null>>,
+) {
+  const { shopper, snapshot, rules } = await readThemivoWishlist(context);
+  if (!shopper) {
+    throw new ThemivoError("login_required", 401);
+  }
+
+  const intent = form.get("intent");
+  if (intent !== "move-items" && intent !== "remove-items") {
+    throw new ThemivoError("bad_request", 400);
+  }
+  const listId = identifier(form.get("listId"));
+  const toListId =
+    intent === "move-items" ? identifier(form.get("toListId")) : undefined;
+  const source = snapshot.lists.find((list) => list.id === listId);
+  const destination = snapshot.lists.find((list) => list.id === toListId);
+  const toSaved = toListId === "saved";
+  const fromSaved = listId === "saved";
+  if (fromSaved) {
+    if (
+      !savedListName ||
+      !destination ||
+      destination.role === "viewer" ||
+      destination.kind === "saved_for_later"
+    ) {
+      throw new ThemivoError("forbidden", 403);
+    }
+    return serializeCartTransfer(context, shopper, () =>
+      moveSavedCartItems(context, shopper, {
+        destinationId: destination.id,
+        keys: new Set(form.getAll("item")),
+        rules,
+      }),
+    );
+  }
+  if (
+    !source ||
+    source.role === "viewer" ||
+    source.kind === "saved_for_later" ||
+    (toSaved && !savedListName) ||
+    (!toSaved &&
+      toListId &&
+      (!destination ||
+        destination.role === "viewer" ||
+        destination.kind === "saved_for_later" ||
+        listId === toListId))
+  ) {
+    throw new ThemivoError("forbidden", 403);
+  }
+
+  const keys = new Set(form.getAll("item"));
+  if (!keys.size) {
+    throw new ThemivoError("not_found", 404);
+  }
+  const items: ThemivoItem[] = [];
+  function collectSelectedItems(entries: ThemivoItem[]) {
+    for (const item of entries) {
+      if (
+        keys.delete(
+          `${productGid(item.productId)}:${item.variantId ? variantGid(item.variantId) : ""}`,
+        )
+      ) {
+        items.push(item);
+      }
+    }
+  }
+  if (source.role === "owner") {
+    collectSelectedItems(
+      snapshot.items.filter((item) => item.listId === listId),
+    );
+  } else {
+    // The shopper snapshot lists memberships but only includes owned items.
+    let cursor: string | null = null;
+    do {
+      const { page } = await readThemivoList(context, listId, cursor);
+      collectSelectedItems(page.items);
+      cursor = page.nextCursor;
+    } while (cursor && keys.size);
+  }
+  if (keys.size) {
+    throw new ThemivoError("not_found", 404);
+  }
+
+  const fallbackVariants = toSaved
+    ? await resolveVariants(items.filter((item) => !item.variantId))
+    : null;
+  const changeItems = async () => {
+    let saved = toSaved ? await savedCartList(context, shopper) : undefined;
+    let savedId = saved?.id;
+    const savedVariants = new Set(saved?.items.map((item) => item.variantId));
+    let changed = 0;
+    try {
+      for (const { productId, variantId } of items) {
+        const item = { productId, variantId };
+        if (toSaved && savedListName) {
+          const fallback = fallbackVariants?.get(productGid(productId));
+          const resolved =
+            variantId || (fallback && numericId(fallback, "ProductVariant"));
+          if (!resolved || rules.hideButton.includes(productId)) {
+            throw new ThemivoError("forbidden", 403);
+          }
+          savedId ??= await createSavedCartList(
+            context,
+            shopper,
+            savedListName,
+          );
+          if (!savedVariants.has(resolved)) {
+            const result = (await mutate(context, shopper, "/items", {
+              method: "POST",
+              body: {
+                listId: savedId,
+                productId,
+                variantId: resolved,
+                quantity: 1,
+              },
+            })) as { changed?: boolean };
+            if (!result?.changed) {
+              saved = await savedCartList(context, shopper);
+              if (
+                !saved?.items.some(
+                  (entry) =>
+                    entry.productId === productId &&
+                    entry.variantId === resolved,
+                )
+              ) {
+                throw new ThemivoError("unavailable", 503);
+              }
+            }
+            savedVariants.add(resolved);
+          }
+        }
+        const result = (
+          !toSaved && destination
+            ? await mutate(context, shopper, "/items/move", {
+                method: "POST",
+                body: { ...item, fromListId: listId, toListId: destination.id },
+              })
+            : await mutate(context, shopper, "/items", {
+                method: "DELETE",
+                body: { ...item, listId },
+              })
+        ) as { changed?: boolean } | null;
+        if (!toSaved && result?.changed === false) {
+          throw new ThemivoError("not_found", 404);
+        }
+        changed += 1;
+      }
+    } catch (error) {
+      return { changed, error: themivoErrorKey(error) };
+    }
+    return { changed };
+  };
+  return toSaved
+    ? serializeCartTransfer(context, shopper, changeItems)
+    : changeItems();
+}
+
+async function moveSavedCartItems(
+  context: Context,
+  shopper: Shopper,
+  {
+    destinationId,
+    keys,
+    rules,
+  }: {
+    destinationId: string;
+    keys: Set<FormDataEntryValue>;
+    rules: Rules;
+  },
+) {
+  const saved = await savedCartList(context, shopper);
+  const items = saved?.items.filter(({ productId, variantId }) =>
+    keys.has(
+      `${productGid(productId)}:${variantId ? variantGid(variantId) : ""}`,
+    ),
+  );
+  if (!saved || !items?.length || items.length !== keys.size) {
+    throw new ThemivoError("not_found", 404);
+  }
+
+  let changed = 0;
+  try {
+    for (const { productId, variantId } of items) {
+      if (rules.hideButton.includes(productId)) {
+        throw new ThemivoError("forbidden", 403);
+      }
+      // Both lists live in Themivo. A single move avoids deleting a later save.
+      const moved = (await mutate(context, shopper, "/items/move", {
+        method: "POST",
+        body: {
+          productId,
+          ...(variantId && { variantId }),
+          fromListId: saved.id,
+          toListId: destinationId,
+        },
+      })) as { changed?: boolean } | null;
+      if (moved?.changed === false) {
+        throw new ThemivoError("not_found", 404);
+      }
+      if (moved?.changed !== true) {
+        throw new ThemivoError("unavailable", 503);
+      }
+      changed += 1;
+    }
+  } catch (error) {
+    return { changed, error: themivoErrorKey(error) };
+  }
+  return { changed };
+}
+
+async function createSavedCartList(
+  context: Context,
+  shopper: Shopper,
+  name: string,
+) {
+  const result = (await mutate(context, shopper, "/lists", {
+    method: "POST",
+    body: { name: name.slice(0, 80), kind: "saved_for_later" },
+  })) as { listId?: string };
+  if (typeof result?.listId !== "string" || !result.listId) {
+    throw new ThemivoError("unavailable", 503);
+  }
+  return result.listId;
+}
+
 export async function readThemivoSavedCart(context: Context) {
   const shopper = await shopperFor(context);
   if (!shopper) {
@@ -731,17 +969,25 @@ export async function transferThemivoCartItem(
     throw new ThemivoError("login_required", 401);
   }
 
-  // Serialize overlapping transfers for this shopper in the same worker.
+  return serializeCartTransfer(context, shopper, async () => {
+    await mergeGuest(context, shopper);
+    return intent === "save"
+      ? saveCartItem(context, shopper, form.get("lineId"), listName)
+      : restoreCartItem(context, shopper, form, intent === "discard");
+  });
+}
+
+// Serialize overlapping transfers for this shopper in the same worker.
+async function serializeCartTransfer<T>(
+  context: Context,
+  shopper: Shopper,
+  perform: () => Promise<T>,
+) {
   const key = `${await storeKey(context)}${shopper.path}`;
   const previous = cartTransfers.get(key);
   const transfer = (previous ?? Promise.resolve())
     .catch(() => undefined)
-    .then(async () => {
-      await mergeGuest(context, shopper);
-      return intent === "save"
-        ? saveCartItem(context, shopper, form.get("lineId"), listName)
-        : restoreCartItem(context, shopper, form, intent === "discard");
-    });
+    .then(perform);
   cartTransfers.set(key, transfer);
   try {
     return await transfer;
@@ -787,16 +1033,7 @@ async function saveCartItem(
     throw new ThemivoError("forbidden", 403);
   }
   const listId =
-    saved?.id ??
-    (
-      (await mutate(context, shopper, "/lists", {
-        method: "POST",
-        body: { name: listName.slice(0, 80), kind: "saved_for_later" },
-      })) as { listId: string }
-    ).listId;
-  if (typeof listId !== "string" || !listId) {
-    throw new ThemivoError("unavailable", 503);
-  }
+    saved?.id ?? (await createSavedCartList(context, shopper, listName));
   const transferId = JSON.stringify([shopper.path, line.id, listId, quantity]);
   const fingerprint = await cartSaveFingerprint(transferId);
   // Keep each unfinished line recoverable without growing the session cookie indefinitely.

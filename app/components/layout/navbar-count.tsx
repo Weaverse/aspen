@@ -2,7 +2,7 @@ export function NavbarCount({ count }: { count: number }) {
   return count > 0 ? (
     <span
       aria-hidden="true"
-      className="relative top-1 -translate-y-2/3 shrink-0 self-start whitespace-nowrap font-body font-normal text-xs leading-none tracking-[0.02em]"
+      className="navbar-count pointer-events-none absolute -top-1.5 -right-2.25 flex h-4.5 min-w-4.5 items-center justify-center whitespace-nowrap rounded-full bg-(--color-background-subtle-2) px-0.5 font-dm-sans font-normal text-[10px] text-body leading-none tracking-[0.02em] navbar:-top-[7.5px]"
     >
       {count}
     </span>

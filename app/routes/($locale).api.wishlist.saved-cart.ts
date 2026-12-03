@@ -42,6 +42,7 @@ export async function loader(args: LoaderFunctionArgs) {
           context.storefront,
           items,
           hiddenPrices,
+          { savedForLater: true },
         ),
       },
       { headers: NO_STORE },

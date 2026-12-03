@@ -37,7 +37,7 @@ export function CartDrawer() {
       <Dialog.Trigger
         aria-label={t("accessibility.openCart")}
         onClick={() => publish("custom_sidecart_viewed", { cart })}
-        className="relative flex h-5 items-center focus:ring-border before:absolute before:-inset-2"
+        className="relative flex size-5 shrink-0 items-center focus:ring-border before:absolute before:-inset-2"
       >
         <span className="flex size-5 shrink-0 items-center justify-center">
           <ShoppingBagIcon className="size-5" />
