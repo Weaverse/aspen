@@ -37,6 +37,7 @@ jobs:
           npx --no-install vite-node tests/weaverse-csp.unit.test.ts
           npx --no-install vite-node tests/layout-fragments.unit.test.ts
           npx --no-install vite-node tests/customer-auth-migration.unit.test.ts
+          npx --no-install vite-node tests/ucp-discovery.unit.test.ts
           npx --no-install vite-node tests/featured-collections-schema.unit.test.ts
       - name: Check Themivo wishlist regressions
         run: |
