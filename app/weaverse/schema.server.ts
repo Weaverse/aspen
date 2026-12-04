@@ -1006,7 +1006,7 @@ export const themeSchema: WeaverseThemeSchema = {
           name: "pcardWishlistAppearance",
           label: "Wishlist appearance",
           helpText:
-            "Controls wishlist buttons on product cards, Featured Product, Quick Shop, and the Main Product image.",
+            "Controls the header wishlist icon and wishlist button styles on product cards, Main Product, Featured Product, and Quick View.",
           configs: {
             options: [
               { value: "aspen", label: "Aspen" },
@@ -1014,6 +1014,31 @@ export const themeSchema: WeaverseThemeSchema = {
             ],
           },
           defaultValue: "aspen",
+        },
+        {
+          type: "switch",
+          label: "Show wishlist icon in navbar",
+          name: "pcardShowWishlistInNavbar",
+          helpText: "Applies to both Aspen and Themivo wishlist appearance.",
+          defaultValue: true,
+        },
+        {
+          type: "switch",
+          label: "Show wishlist count in navbar",
+          name: "pcardAspenShowWishlistCount",
+          defaultValue: true,
+          condition: (data) =>
+            data.pcardShowWishlistInNavbar !== false &&
+            data.pcardWishlistAppearance !== "themivo",
+        },
+        {
+          type: "switch",
+          label: "Show wishlist count in navbar",
+          name: "pcardThemivoShowWishlistCount",
+          defaultValue: true,
+          condition: (data) =>
+            data.pcardShowWishlistInNavbar !== false &&
+            data.pcardWishlistAppearance === "themivo",
         },
         {
           type: "switch",
@@ -1249,10 +1274,10 @@ export const themeSchema: WeaverseThemeSchema = {
         },
         {
           type: "text",
-          label: "Add to cart text",
+          label: "Add to bag text",
           name: "addToCartText",
-          defaultValue: "Add to cart",
-          placeholder: "Add to cart",
+          defaultValue: "Add to bag",
+          placeholder: "Add to bag",
         },
         {
           type: "text",

@@ -11,7 +11,7 @@ import { usePrefixPathWithLocale } from "~/hooks/use-prefix-path-with-locale";
 import { useThemivoTranslation } from "~/hooks/use-themivo-translation";
 import type { RootLoader } from "~/root";
 import type { action } from "~/routes/($locale).api.wishlist.saved-cart";
-import { THEMIVO_CART_TRANSFER_ATTRIBUTE } from "~/types/wishlist";
+import { canSaveCartLineForLater } from "~/types/wishlist";
 import { cn } from "~/utils/cn";
 import { useCartFetcherSync } from "./cart-sync";
 import type { CartLine } from "./cart-types";
@@ -37,8 +37,7 @@ export function SaveCartLineForLater({
   if (
     !enabled ||
     isHidden(line.merchandise.product.id) ||
-    ("sellingPlanAllocation" in line && line.sellingPlanAllocation) ||
-    line.attributes?.some(({ key }) => key !== THEMIVO_CART_TRANSFER_ATTRIBUTE)
+    !canSaveCartLineForLater(line)
   ) {
     return null;
   }
@@ -58,9 +57,15 @@ const TRANSFER_LABELS = {
   discard: "wishlist.removeItem",
 };
 
-function useSavedCartTransferPending(path: string) {
+export function useSavedCartTransferPending(
+  matches?: (formData: FormData) => boolean,
+) {
+  const path = usePrefixPathWithLocale(PATH);
   return useFetchers().some(
-    (pending) => pending.formAction === path && pending.state !== "idle",
+    ({ formAction, formData, state }) =>
+      state !== "idle" &&
+      formAction === path &&
+      (!matches || (formData && matches(formData))),
   );
 }
 
@@ -90,7 +95,7 @@ export function TransferCartItem({
   const location = useLocation();
   const fetcher = useFetcher<typeof action>();
   const formRef = useRef<HTMLFormElement>(null);
-  const transferPending = useSavedCartTransferPending(path);
+  const transferPending = useSavedCartTransferPending();
   const isDisabled = Boolean(
     disabled || transferPending || fetcher.state !== "idle",
   );
@@ -99,6 +104,11 @@ export function TransferCartItem({
     fetcher.data && "wishlistError" in fetcher.data
       ? fetcher.data.wishlistError
       : undefined;
+  const retrySave =
+    intent === "save" &&
+    fetcher.data &&
+    "retrySave" in fetcher.data &&
+    fetcher.data.retrySave;
 
   return (
     <fetcher.Form
@@ -132,7 +142,8 @@ export function TransferCartItem({
           )}
           disabled={isDisabled}
         >
-          {children ?? t(TRANSFER_LABELS[intent])}
+          {children ??
+            t(retrySave ? "system.tryAgain" : TRANSFER_LABELS[intent])}
         </button>
       )}
       {error && (

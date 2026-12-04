@@ -5,6 +5,11 @@ import type { HTMLAttributes } from "react";
 import { forwardRef } from "react";
 import { cn } from "~/utils/cn";
 
+export const ACTION_DESKTOP_HOVER =
+  "desktop:not-disabled:hover:bg-(--btn-secondary-bg-hover) desktop:not-disabled:hover:text-body";
+
+export const PRIMARY_ACTION_DESKTOP_HOVER = `${ACTION_DESKTOP_HOVER} max-desktop:hover:bg-(--btn-primary-bg) max-desktop:hover:text-(--btn-primary-text)`;
+
 export const variants = cva(
   [
     "button relative inline-flex items-center justify-center gap-2 px-6 py-5 rounded-[var(--Radius-border-radius-sm,var(--radius-sm,8px))]",

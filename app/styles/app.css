@@ -29,6 +29,8 @@
 
   --color-progress-active: #9D9D9D;
   --color-progress-track: #D8D8D8;
+  --color-shop-pay: #5A31F4;
+  --color-shop-pay-hover: #4524DB;
 }
 
 @theme inline {
@@ -259,6 +261,16 @@
 }
 
 @layer base {
+  :root {
+    --z-floating-launcher: 40;
+    /* Desktop search opens below the storefront header. */
+    --z-header-search: 41;
+    --z-storefront-header: 42;
+    --z-storefront-dialog: 45;
+    --z-storefront-dialog-priority: 50;
+    --z-storefront-dialog-sheet: 60;
+  }
+
   /* Ensure fonts render immediately with fallback, then swap to custom */
   @font-face {
     font-family: "Tenor Sans";
@@ -638,8 +650,6 @@
 
   /* Tokens */
   :root {
-    --shop-pay-button--width: 100%; /* Sets the width for the shop-pay-button web component */
-    --shop-pay-button-border-radius: var(--radius-sm);
     --screen-height: 100vh;
 
     /* Product options */

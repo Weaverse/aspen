@@ -18,6 +18,7 @@ const bundle = await build({
       import { createRoot } from "react-dom/client";
       import { createMemoryRouter, RouterProvider } from "react-router";
       import { CartMain } from "./app/components/cart/cart-main";
+      import { TransferCartItem } from "./app/components/cart/cart-saved-for-later";
       window.settings = {enableDiscountCode:true,enableGiftCard:true,enableCartNote:true};
       window.requests = [];
       const money = {amount:"80",currencyCode:"USD"};
@@ -25,7 +26,12 @@ const bundle = await build({
       function Fixture() {
         const [,setRevision] = React.useState(0);
         window.update = () => setRevision(n => n+1);
-        return <CartMain layout="page" cart={window.cart}/>;
+        return <>
+          <CartMain layout="page" cart={window.cart}/>
+          {["save", "restore", "discard"].map(intent => (
+            <TransferCartItem key={intent} intent={intent} fields={{lineId:"line"}}>{intent}</TransferCartItem>
+          ))}
+        </>;
       }
       const router = createMemoryRouter([
         {path:"/",element:<Fixture/>},
@@ -33,6 +39,10 @@ const bundle = await build({
           const data = await request.formData();
           window.requests.push(JSON.parse(data.get("cartFormInput")));
           return await new Promise(resolve => window.finish = resolve);
+        }},
+        {path:"/en/api/wishlist/saved-cart",action:async ({request}) => {
+          window.transferIntent = (await request.formData()).get("intent");
+          return await new Promise(resolve => window.finishTransfer = resolve);
         }},
       ]);
       createRoot(document.getElementById("root")).render(<RouterProvider router={router}/>);
@@ -52,7 +62,7 @@ const bundle = await build({
         builder.onResolve(
           {
             filter:
-              /^@weaverse\/hydrogen$|^react-use\/esm\/useScroll$|^~\/hooks\/|^~\/components\/(link|loyalty\/loyalty-points-hint)$|^\.\/cart-(line-item|best-sellers|sync|summary-actions)$|^\.\/store$|^\.\.\/layout\/cart-drawer$/,
+              /^@weaverse\/hydrogen(?:\/react-router)?$|^react-use\/esm\/useScroll$|^~\/hooks\/|^~\/components\/(link|loyalty\/loyalty-points-hint)$|^\.\/cart-(line-item|best-sellers|sync|summary-actions)$|^\.\/store$|^\.\.\/layout\/cart-drawer$/,
           },
           ({ path }) => ({ path, namespace: "fixture" }),
         );
@@ -68,12 +78,15 @@ const bundle = await build({
             contents = `import React from "react";
             export const useTranslatedThemeSettings = () => window.settings;
             export const usePrefixPathWithLocale = path => "/en"+path;
+            export const useLocale = () => ({language:"EN",country:"US"});
+            export const useThemivoTranslation = () => key => key;
             export const useCartStore = selector => selector({lineUpdateErrors:new Map(),lineRemovalErrors:new Map()});
             export const CartLineItem = () => null;
             export const PriceLoadingSpinner = () => <span>pending</span>;
             export const CartBestSellers = () => null;
             export const LoyaltyPointsHint = () => null;
             export const Link = ({children}) => <a>{children}</a>;
+            export default Link;
             export const toggleCartDrawer = () => {};
             export const NoteDialog = () => null;
             export const DiscountDialog = () => null;
@@ -98,6 +111,46 @@ const css = stylesheet.build(
     sources: [{ base: `${root}app`, pattern: "**/*.{ts,tsx}", negated: false }],
   }).scan(),
 );
+
+test("Checkout waits for saved-item transfers that change the cart", async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    await page.setContent('<div id="root"></div>');
+    await page.addScriptTag({ content: bundle.outputFiles[0].text });
+    const checkout = page.getByRole("button", { name: "cart.checkout" });
+    const checkoutLink = checkout.locator("..");
+    for (const intent of ["save", "restore", "discard"]) {
+      await expect(checkout).toBeEnabled();
+      await page.getByRole("button", { name: intent, exact: true }).click();
+      await expect
+        .poll(() => page.evaluate(() => window.transferIntent))
+        .toBe(intent);
+      if (intent === "discard") {
+        await expect(checkout).toBeEnabled();
+        await expect(checkoutLink).toHaveAttribute("href", "#checkout");
+      } else {
+        await expect(checkout).toBeDisabled();
+        await expect(checkoutLink).not.toHaveAttribute("href");
+      }
+      await page.evaluate((currentIntent) => {
+        window.finishTransfer(
+          currentIntent === "save"
+            ? { wishlistError: "wishlist.notFound" }
+            : {},
+        );
+      }, intent);
+      await expect(checkout).toBeEnabled();
+      await expect(checkoutLink).toHaveAttribute("href", "#checkout");
+      if (intent === "save") {
+        await expect(page.getByRole("alert")).toHaveText("wishlist.notFound");
+        await expect(page.getByRole("button", { name: "save" })).toBeEnabled();
+      }
+    }
+  } finally {
+    await browser.close();
+  }
+});
 
 test("Page purchase actions share the light hover palette on desktop only", async () => {
   const browser = await chromium.launch();

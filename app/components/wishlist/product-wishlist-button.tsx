@@ -1,5 +1,6 @@
 import { createElement, useEffect } from "react";
 import { useFetcher, useRouteLoaderData } from "react-router";
+import { variants } from "~/components/button";
 import { usePrefixPathWithLocale } from "~/hooks/use-prefix-path-with-locale";
 import { useThemivoTranslation } from "~/hooks/use-themivo-translation";
 import type { RootLoader } from "~/root";
@@ -40,9 +41,13 @@ export function ProductWishlistButton({
   } = useWishlist();
   const appearance = preview?.themivoAppearance;
   const onImage = imagePlacement ?? appearance?.productPlacement === "image";
+  const belowCart =
+    !onImage && !compact && appearance?.productPlacement === "form";
+  const aspenBelowCart = belowCart && useAspenAppearance;
   const display =
     onImage || compact ? "icon" : (appearance?.productDisplay ?? "icon");
-  const fullWidth = !onImage && appearance?.productFullWidth;
+  const wrapLabel = belowCart && display !== "icon";
+  const fullWidth = !onImage && appearance?.productFullWidth === true;
   const savedVariant =
     themivo && appearance?.productPerVariant ? variantId : undefined;
   const saved = isWishlisted(productId, savedVariant);
@@ -71,6 +76,12 @@ export function ProductWishlistButton({
   const label = t(saved ? "wishlist.remove" : "wishlist.add", {
     product: productTitle,
   });
+  const buttonText = aspenBelowCart
+    ? t(saved ? "wishlist.inWishlist" : "wishlist.addShort")
+    : display !== "icon"
+      ? t(saved ? "wishlist.removeShort" : "wishlist.addShort")
+      : undefined;
+  const accessibleLabel = buttonText ? `${buttonText}. ${productTitle}` : label;
 
   const numericId = /^gid:\/\/shopify\/Product\/(\d+)$/.exec(productId)?.[1];
   if (preview?.themivoScriptShop && numericId) {
@@ -95,25 +106,31 @@ export function ProductWishlistButton({
       aria-busy={updating}
       aria-label={
         count === null
-          ? label
-          : `${label}. ${t("wishlist.productCount", { count })}`
+          ? accessibleLabel
+          : `${accessibleLabel}. ${t("wishlist.productCount", { count })}`
       }
       aria-pressed={saved}
       className={cn(
-        "inline-flex size-[54px] shrink-0 items-center justify-center rounded-lg border border-line-subtle bg-background text-body transition-[background-color,border-color,color,opacity,transform]",
-        "hover:border-line hover:scale-[1.02] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-body",
-        "disabled:cursor-wait disabled:opacity-50",
-        saved && "border-line",
-        useAspenAppearance && "size-9 rounded-full border-0 bg-transparent",
-        (display !== "icon" || count !== null) &&
-          "min-w-fit gap-2 px-3 whitespace-nowrap",
-        fullWidth && "w-full",
+        productWishlistButtonStyles({
+          aspenBelowCart,
+          belowCart,
+          fullWidth,
+          hasTextOrCount: display !== "icon" || count !== null,
+          saved,
+          useAspenAppearance,
+          wrapLabel,
+        }),
         className,
       )}
-      style={themivoButtonAppearance(useAspenAppearance ? null : appearance, {
-        iconOnly: display === "icon" && count === null,
-        fullWidth,
-      })}
+      style={
+        aspenBelowCart
+          ? undefined
+          : themivoButtonAppearance(useAspenAppearance ? null : appearance, {
+              iconOnly: display === "icon" && count === null,
+              fullWidth,
+              wrapLabel,
+            })
+      }
       disabled={isLoading || updating}
       onClick={() => toggle(productId, savedVariant)}
       title={
@@ -124,19 +141,67 @@ export function ProductWishlistButton({
             : label
       }
     >
-      {display !== "text" && (
+      {aspenBelowCart && <span>{buttonText}</span>}
+      {(aspenBelowCart || display !== "text") && (
         <WishlistIcon
           className={cn(
-            useAspenAppearance ? "size-5" : "size-6",
+            aspenBelowCart
+              ? "size-3.5 shrink-0"
+              : useAspenAppearance
+                ? "size-5"
+                : "size-6",
             updating && "animate-pulse",
+            wrapLabel && "shrink-0",
           )}
           saved={saved}
           useThemivoAppearance={!useAspenAppearance}
         />
       )}
-      {display !== "icon" &&
-        t(saved ? "wishlist.removeShort" : "wishlist.addShort")}
+      {!aspenBelowCart &&
+        buttonText &&
+        (wrapLabel ? (
+          <span className="min-w-0 wrap-anywhere">{buttonText}</span>
+        ) : (
+          buttonText
+        ))}
       {count !== null && <span className="text-xs">{count}</span>}
     </button>
   );
+}
+
+function productWishlistButtonStyles({
+  aspenBelowCart,
+  belowCart,
+  fullWidth,
+  hasTextOrCount,
+  saved,
+  useAspenAppearance,
+  wrapLabel,
+}: {
+  aspenBelowCart: boolean;
+  belowCart: boolean;
+  fullWidth: boolean;
+  hasTextOrCount: boolean;
+  saved: boolean;
+  useAspenAppearance: boolean;
+  wrapLabel: boolean;
+}) {
+  if (aspenBelowCart) {
+    return [
+      variants({ variant: "outline" }),
+      "w-full bg-transparent py-4.75 whitespace-normal uppercase hover:border-(--btn-outline-border) hover:text-(--btn-outline-text) motion-reduce:transition-none",
+    ];
+  }
+  return [
+    "inline-flex size-[54px] shrink-0 items-center justify-center rounded-lg border border-line-subtle bg-background text-body transition-[background-color,border-color,color,opacity,transform]",
+    "hover:border-line hover:scale-[1.02] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-body",
+    "disabled:cursor-wait disabled:opacity-50",
+    saved && "border-line",
+    useAspenAppearance && "size-9 rounded-full border-0 bg-transparent",
+    hasTextOrCount && "min-w-fit gap-2 px-3 whitespace-nowrap",
+    wrapLabel &&
+      "h-auto min-h-13.5 w-auto min-w-0 max-w-full py-1.5 text-center whitespace-normal",
+    belowCart && !fullWidth && "self-start",
+    fullWidth && "w-full",
+  ];
 }

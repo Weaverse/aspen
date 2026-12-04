@@ -33,7 +33,7 @@ function CenteredModal({
           <>
             <Dialog.Overlay forceMount>
               <motion.div
-                className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm"
+                className="fixed inset-0 z-(--z-storefront-dialog-priority) bg-black/50 backdrop-blur-sm"
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
@@ -42,7 +42,7 @@ function CenteredModal({
             <Dialog.Content
               forceMount
               onCloseAutoFocus={(e) => e.preventDefault()}
-              className="-translate-x-1/2 -translate-y-1/2 fixed top-1/2 left-1/2 z-50 w-[calc(100%-40px)] max-w-[430px]"
+              className="-translate-x-1/2 -translate-y-1/2 fixed top-1/2 left-1/2 z-(--z-storefront-dialog-priority) w-[calc(100%-40px)] max-w-[430px]"
               aria-describedby={undefined}
             >
               <motion.div

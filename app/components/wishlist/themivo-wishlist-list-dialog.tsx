@@ -2,7 +2,7 @@ import { XIcon } from "@phosphor-icons/react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { useEffect, useRef } from "react";
 import { useFetcher, useNavigate, useRouteLoaderData } from "react-router";
-import { Button } from "~/components/button";
+import { Button, PRIMARY_ACTION_DESKTOP_HOVER } from "~/components/button";
 import { usePrefixPathWithLocale } from "~/hooks/use-prefix-path-with-locale";
 import { useThemivoTranslation } from "~/hooks/use-themivo-translation";
 import type { RootLoader } from "~/root";
@@ -81,9 +81,9 @@ export function WishlistListDialog({
       }}
     >
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/40" />
+        <Dialog.Overlay className="fixed inset-0 z-(--z-storefront-dialog-priority) bg-black/40" />
         <Dialog.Content
-          className="fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-[27.875rem] -translate-x-1/2 -translate-y-1/2 flex-col gap-4 overflow-y-auto rounded-(--radius-md) bg-background p-6 pt-3 text-body"
+          className="fixed top-1/2 left-1/2 z-(--z-storefront-dialog-priority) flex max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-[27.875rem] -translate-x-1/2 -translate-y-1/2 flex-col gap-4 overflow-y-auto rounded-(--radius-md) bg-background p-6 pt-3 text-body"
           {...(intent !== "delete" ? { "aria-describedby": undefined } : {})}
           onCloseAutoFocus={(event) => {
             if (
@@ -186,7 +186,7 @@ export function WishlistListDialog({
                 <Button
                   type="submit"
                   animate={false}
-                  className={control}
+                  className={cn(control, PRIMARY_ACTION_DESKTOP_HOVER)}
                   disabled={pending}
                 >
                   {t(

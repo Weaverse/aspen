@@ -17,11 +17,17 @@ const controls = await Promise.all(
     "layout/cart-drawer.tsx",
     "layout/navbar-count.tsx",
     "wishlist/themivo-wishlist-entry.tsx",
+    "wishlist/wishlist-position.ts",
+    "animate-drawer.tsx",
+    "cart/drawer-frame.ts",
   ].map((path) => readFile(`${root}app/components/${path}`, "utf8")),
 );
 const stylesheet = await compile(
   await readFile(`${root}app/styles/app.css`, "utf8"),
-  { base: `${root}app/styles`, onDependency: () => undefined },
+  {
+    base: `${root}app/styles`,
+    onDependency: () => undefined,
+  },
 );
 const css = stylesheet.build(
   [
@@ -32,7 +38,7 @@ const css = stylesheet.build(
 );
 const bundle = await build({
   stdin: {
-    contents: `import React from 'react';import {createRoot} from 'react-dom/client';import {Header} from './app/components/layout/header';import {GlobalStyle} from './app/weaverse/style';const root=createRoot(document.getElementById('root'));window.renderHeader=settings=>{window.settings=settings;root.render(<><GlobalStyle/><div id="announcement" style={{height:44}}/><Header/></>);};`,
+    contents: `import React from 'react';import {createRoot} from 'react-dom/client';import {Header} from './app/components/layout/header';import {ThemivoWishlistEntry} from './app/components/wishlist/themivo-wishlist-entry';import {GlobalStyle} from './app/weaverse/style';const root=createRoot(document.getElementById('root'));window.renderHeader=settings=>{window.settings=settings;root.render(<><GlobalStyle/><div id="announcement" style={{height:44}}/><Header/>{settings.themivoAppearance?.launcherPosition && <ThemivoWishlistEntry floating/>}</>);};`,
     resolveDir: root,
     loader: "tsx",
   },
@@ -61,7 +67,20 @@ const bundle = await build({
               "~/hooks/use-shop-menu": `export const useShopMenu=()=>({shopName:'Aspen'});`,
               "~/components/link": `export const Link=({to,prefetch,...props})=><a href={to} {...props}/>;export default Link;`,
               "@shopify/hydrogen": `export const Image=({data,sizes,...props})=><img src={data.url} {...props}/>;`,
-              "./cart-drawer": `import {ShoppingBagIcon} from '@phosphor-icons/react'; import {NavbarCount} from './app/components/layout/navbar-count'; export const CartDrawer=()=> <button aria-label="Open cart" className="relative size-5"><ShoppingBagIcon className="size-5"/><NavbarCount count={window.settings.cartCount??0}/></button>;`,
+              "./cart-drawer": `import {ShoppingBagIcon} from '@phosphor-icons/react'; import * as Dialog from '@radix-ui/react-dialog'; import {AnimatedDrawer} from './app/components/animate-drawer'; import {NavbarCount} from './app/components/layout/navbar-count';
+                export function CartDrawer() {
+                  const [open, setOpen] = React.useState(false);
+                  const trigger = <button aria-label="Open cart" className="relative size-5"><ShoppingBagIcon className="size-5"/><NavbarCount count={window.settings.cartCount??0}/></button>;
+                  if (!window.settings.testDrawerLayers) return trigger;
+                  return <Dialog.Root open={open} onOpenChange={setOpen}>
+                    <Dialog.Trigger asChild>{trigger}</Dialog.Trigger>
+                    <AnimatedDrawer open={open} flush>
+                      <Dialog.Title>Cart</Dialog.Title>
+                      <Dialog.Close>Close cart</Dialog.Close>
+                      <button style={{position:"absolute",left:20,right:20,bottom:20}} onClick={()=>window.checkoutClicks++}>Checkout</button>
+                    </AnimatedDrawer>
+                  </Dialog.Root>;
+                }`,
               "./themivo-wishlist-dialog": `export const ThemivoWishlistDialog=({label,triggerClassName,children})=><button aria-label={label} className={triggerClassName}>{children}</button>;`,
               "./wishlist-provider": `export const useWishlist=()=>({themivo:window.settings.wishlistCount!=null,count:window.settings.wishlistCount??0});`,
               "~/hooks/use-themivo-translation": `export const useThemivoTranslation=()=>key=>key;`,
@@ -114,16 +133,24 @@ test("Real Header matches Figma navbar geometry without changing Custom or deskt
           await page.setViewportSize({ width, height: 900 });
           await expect(
             page.getByRole("navigation", { name: "Desktop menu" }),
-          ).toBeVisible({ visible: width >= 1024 });
+          ).toBeVisible({
+            visible: width >= 1024,
+          });
           await expect(
             page.getByRole("button", { name: "Open menu" }),
-          ).toBeVisible({ visible: width < 1024 });
+          ).toBeVisible({
+            visible: width < 1024,
+          });
           await expect(
             page.getByRole("button", { name: "Desktop search" }),
-          ).toBeVisible({ visible: width >= 1024 });
+          ).toBeVisible({
+            visible: width >= 1024,
+          });
           await expect(
             page.getByRole("button", { name: "Open search" }),
-          ).toBeVisible({ visible: width < 1024 });
+          ).toBeVisible({
+            visible: width < 1024,
+          });
           const expected =
             preset === "custom"
               ? width < 512
@@ -212,7 +239,9 @@ test("compact navbar keeps hamburger and centered logo with desktop search at 10
       ).toHaveCount(0);
       await expect(
         page.getByRole("button", { name: "Desktop search" }),
-      ).toBeVisible({ visible: width >= 1024 });
+      ).toBeVisible({
+        visible: width >= 1024,
+      });
       const offset = await page.locator("header").evaluate((header) => {
         const logo = header.querySelector("a svg").getBoundingClientRect();
         const bounds = header.getBoundingClientRect();
@@ -275,12 +304,218 @@ test("Header keeps Wishlist last and attaches the count to the Wishlist action",
         designSystemPreset: "aspen-2026",
         headerWidth: "stretch",
         wishlistCount: 20,
-        themivoAppearance: { showHeaderCount: false, wishlistMode: "drawer" },
+        pcardWishlistAppearance: "themivo",
+        pcardThemivoShowWishlistCount: false,
+        themivoAppearance: { wishlistMode: "drawer" },
       }),
     );
     const drawerTrigger = page.getByRole("button", { name: "wishlist.title" });
     await expect(drawerTrigger).toBeVisible();
     await expect(drawerTrigger.locator(".navbar-count")).toHaveCount(0);
+  } finally {
+    await browser.close();
+  }
+});
+
+test("Navbar switches wishlist icons while the floating launcher follows Themivo", async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    await page.setContent(`<style>${css}</style><div id="root"></div>`);
+    await page.addScriptTag({ content: bundle.outputFiles[0].text });
+    const headerLink = page.getByRole("link", { name: "wishlist.open" });
+    const launcher = page.getByRole("link", { name: "wishlist.title" });
+    for (const width of [390, 834, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      for (const appearance of ["themivo", "aspen"]) {
+        await page.evaluate((appearance) => {
+          window.renderHeader({
+            designSystemPreset: "aspen-2026",
+            headerWidth: "full",
+            wishlistCount: 2,
+            pcardWishlistAppearance: appearance,
+            themivoAppearance: {
+              customIcon:
+                "data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'/%3E",
+              launcherPosition: "bottom-right",
+            },
+          });
+        }, appearance);
+        await expect(headerLink.locator("img")).toHaveCount(
+          appearance === "themivo" ? 1 : 0,
+        );
+        await expect(headerLink.locator("svg")).toHaveCount(
+          appearance === "aspen" ? 1 : 0,
+        );
+        await expect(headerLink.locator(".navbar-count")).toHaveText("2");
+        await expect(launcher.locator("img")).toHaveCount(1);
+        await expect(launcher.locator(".navbar-count")).toHaveCount(0);
+      }
+    }
+  } finally {
+    await browser.close();
+  }
+});
+
+test("Aspen and Themivo use independent navbar count settings", async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    await page.setContent(`<style>${css}</style><div id="root"></div>`);
+    await page.addScriptTag({ content: bundle.outputFiles[0].text });
+    const wishlist = page.locator('header a[href="/wishlist"]');
+    for (const width of [390, 834, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      for (const [appearance, showAspen, showThemivo, expected] of [
+        ["aspen", undefined, false, true],
+        ["aspen", false, true, false],
+        ["themivo", false, undefined, true],
+        ["themivo", false, true, true],
+        ["themivo", true, false, false],
+      ]) {
+        await page.evaluate(
+          ({ appearance, showAspen, showThemivo }) => {
+            window.renderHeader({
+              designSystemPreset: "aspen-2026",
+              headerWidth: "full",
+              wishlistCount: 2,
+              pcardWishlistAppearance: appearance,
+              pcardAspenShowWishlistCount: showAspen,
+              pcardThemivoShowWishlistCount: showThemivo,
+            });
+          },
+          { appearance, showAspen, showThemivo },
+        );
+        await expect(wishlist).toBeVisible();
+        const count = wishlist.locator(".navbar-count");
+        if (expected) {
+          await expect(count).toHaveText("2");
+        } else {
+          await expect(count).toHaveCount(0);
+        }
+      }
+    }
+  } finally {
+    await browser.close();
+  }
+});
+
+test("The navbar wishlist switch works in both appearances and leaves the launcher available", async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    await page.setContent(`<style>${css}</style><div id="root"></div>`);
+    await page.addScriptTag({ content: bundle.outputFiles[0].text });
+    const header = page.locator("header");
+    const launcher = page.getByRole("link", { name: "wishlist.title" });
+    for (const width of [390, 834, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      for (const appearance of ["aspen", "themivo"]) {
+        for (const showWishlist of [true, false]) {
+          await page.evaluate(
+            ({ appearance, showWishlist }) => {
+              window.renderHeader({
+                designSystemPreset: "aspen-2026",
+                headerWidth: "full",
+                wishlistCount: 2,
+                pcardWishlistAppearance: appearance,
+                pcardShowWishlistInNavbar: showWishlist,
+                themivoAppearance: { launcherPosition: "bottom-right" },
+              });
+            },
+            { appearance, showWishlist },
+          );
+          await expect(
+            header.getByRole("link", { name: "wishlist.open" }),
+          ).toHaveCount(showWishlist ? 1 : 0);
+          await expect(
+            header.getByRole("button", { name: "Open cart" }),
+          ).toBeVisible();
+          await expect(launcher).toBeVisible();
+        }
+      }
+    }
+  } finally {
+    await browser.close();
+  }
+});
+
+test("Portaled Cart Drawer covers the launcher in all four corners", async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    await page.setContent(
+      `<style>${css}body{--topbar-height:44px}</style><div id="root"></div>`,
+    );
+    await page.addScriptTag({ content: bundle.outputFiles[0].text });
+    const launcher = page.locator('.fixed[href="/wishlist"]');
+    const drawer = page.locator('[role="dialog"]');
+    for (const width of [390, 834, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      for (const launcherCorner of [
+        "top-left",
+        "top-right",
+        "bottom-left",
+        "bottom-right",
+      ]) {
+        await page.evaluate((configuredCorner) => {
+          window.checkoutClicks = 0;
+          window.renderHeader({
+            designSystemPreset: "aspen-2026",
+            headerWidth: "full",
+            wishlistCount: 2,
+            testDrawerLayers: true,
+            themivoAppearance: { launcherPosition: configuredCorner },
+          });
+        }, launcherCorner);
+        await expect(launcher).toBeVisible();
+        const corner = await launcher.boundingBox();
+        expect(
+          launcherCorner.endsWith("-left")
+            ? corner.x
+            : width - corner.x - corner.width,
+        ).toBeCloseTo(16);
+        if (launcherCorner.startsWith("top-")) {
+          const header = await page.locator("header").boundingBox();
+          expect(corner.y).toBeGreaterThan(header.y + header.height);
+        }
+        const launcherZ = await launcher.evaluate((node) =>
+          Number(getComputedStyle(node).zIndex),
+        );
+        expect(launcherZ).toBeGreaterThan(0);
+        await page.getByRole("button", { name: "Open cart" }).click();
+        await expect(drawer).toBeVisible();
+        const overlay = page.locator(".fixed.inset-0.backdrop-blur-xs");
+        for (const modalLayer of [overlay, drawer]) {
+          expect(
+            await modalLayer.evaluate((node) =>
+              Number(getComputedStyle(node).zIndex),
+            ),
+          ).toBeGreaterThan(launcherZ);
+        }
+        await expect
+          .poll(() =>
+            launcher.evaluate((node) => {
+              const bounds = node.getBoundingClientRect();
+              const hit = document.elementFromPoint(
+                bounds.x + bounds.width / 2,
+                bounds.y + bounds.height / 2,
+              );
+              return Boolean(
+                hit?.closest(
+                  '[role="dialog"], .fixed.inset-0.backdrop-blur-xs',
+                ),
+              );
+            }),
+          )
+          .toBe(true);
+        await page.getByRole("button", { name: "Checkout" }).click();
+        expect(await page.evaluate(() => window.checkoutClicks)).toBe(1);
+        await page.getByRole("button", { name: "Close cart" }).click();
+        await expect(drawer).toHaveCount(0);
+        await expect(launcher).toBeVisible();
+      }
+    }
   } finally {
     await browser.close();
   }

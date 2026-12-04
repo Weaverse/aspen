@@ -1,7 +1,9 @@
 import { gql } from "@shopify/hydrogen/customer-account";
 import { unwrapStorefront } from "./storefront";
 import type { AppLoadContext } from "react-router";
+import type { CartApiQueryFragment } from "~/graphql/storefront-types";
 import {
+  canSaveCartLineForLater,
   THEMIVO_CART_TRANSFER_ATTRIBUTE,
   type ThemivoItem,
   type ThemivoList,
@@ -695,10 +697,18 @@ const MAX_PENDING_CART_SAVES = 12;
 const CART_SAVE_RETRY_TTL = 24 * 60 * 60 * 1000;
 const cartTransfers = new Map<string, Promise<unknown>>();
 
-async function cartSaveFingerprint(transferId: string) {
+async function cartSaveFingerprint(
+  transfer: (string | number)[],
+  value: number | undefined,
+  kind?: "list-version",
+) {
+  if (typeof value !== "number" || !Number.isSafeInteger(value)) {
+    return;
+  }
+  const identity = kind ? [...transfer, kind, value] : [...transfer, value];
   const hash = await crypto.subtle.digest(
     "SHA-256",
-    new TextEncoder().encode(transferId),
+    new TextEncoder().encode(JSON.stringify(identity)),
   );
   return btoa(String.fromCharCode(...new Uint8Array(hash, 0, 16)));
 }
@@ -715,9 +725,6 @@ export async function changeThemivoWishlistPageItems(
   context: Context,
   form: FormData,
   savedListName: string | undefined,
-  resolveVariants: (
-    items: ThemivoItem[],
-  ) => Promise<Map<string, string | null>>,
 ) {
   const { shopper, snapshot, rules } = await readThemivoWishlist(context);
   if (!shopper) {
@@ -800,22 +807,20 @@ export async function changeThemivoWishlistPageItems(
     throw new ThemivoError("not_found", 404);
   }
 
-  const fallbackVariants = toSaved
-    ? await resolveVariants(items.filter((item) => !item.variantId))
-    : null;
   const changeItems = async () => {
     let saved = toSaved ? await savedCartList(context, shopper) : undefined;
     let savedId = saved?.id;
-    const savedVariants = new Set(saved?.items.map((item) => item.variantId));
+    const savedKeys = new Set(
+      saved?.items.map(
+        ({ productId, variantId }) => `${productId}:${variantId}`,
+      ),
+    );
     let changed = 0;
     try {
       for (const { productId, variantId } of items) {
         const item = { productId, variantId };
         if (toSaved && savedListName) {
-          const fallback = fallbackVariants?.get(productGid(productId));
-          const resolved =
-            variantId || (fallback && numericId(fallback, "ProductVariant"));
-          if (!resolved || rules.hideButton.includes(productId)) {
+          if (rules.hideButton.includes(productId)) {
             throw new ThemivoError("forbidden", 403);
           }
           savedId ??= await createSavedCartList(
@@ -823,13 +828,14 @@ export async function changeThemivoWishlistPageItems(
             shopper,
             savedListName,
           );
-          if (!savedVariants.has(resolved)) {
+          const key = `${productId}:${variantId}`;
+          if (!savedKeys.has(key)) {
             const result = (await mutate(context, shopper, "/items", {
               method: "POST",
               body: {
                 listId: savedId,
                 productId,
-                variantId: resolved,
+                ...(variantId && { variantId }),
                 quantity: 1,
               },
             })) as { changed?: boolean };
@@ -839,13 +845,13 @@ export async function changeThemivoWishlistPageItems(
                 !saved?.items.some(
                   (entry) =>
                     entry.productId === productId &&
-                    entry.variantId === resolved,
+                    entry.variantId === variantId,
                 )
               ) {
                 throw new ThemivoError("unavailable", 503);
               }
             }
-            savedVariants.add(resolved);
+            savedKeys.add(key);
           }
         }
         const result = (
@@ -960,6 +966,7 @@ export async function transferThemivoCartItem(
   intent: "save" | "restore" | "discard",
   form: FormData,
   listName = "Saved for later",
+  resolveMerchandise?: (item: ThemivoItem) => Promise<string | null>,
 ): Promise<{
   cart: Awaited<ReturnType<Context["cart"]["get"]>>;
   wishlistError?: string;
@@ -973,7 +980,13 @@ export async function transferThemivoCartItem(
     await mergeGuest(context, shopper);
     return intent === "save"
       ? saveCartItem(context, shopper, form.get("lineId"), listName)
-      : restoreCartItem(context, shopper, form, intent === "discard");
+      : restoreCartItem(
+          context,
+          shopper,
+          form,
+          intent === "discard",
+          resolveMerchandise,
+        );
   });
 }
 
@@ -1007,23 +1020,12 @@ async function saveCartItem(
   const { cart, session } = context;
   const current = await cart.get();
   const line = current?.lines?.nodes?.find(({ id }) => id === lineId);
-  if (!line) {
-    throw new ThemivoError("not_found", 404);
+  if (!current || !line || !canSaveCartLineForLater(line)) {
+    return { cart: current };
   }
   const productId = numericId(line.merchandise.product.id, "Product");
   const variantId = numericId(line.merchandise.id, "ProductVariant");
   const quantity = line.quantity;
-  if (
-    ("sellingPlanAllocation" in line && line.sellingPlanAllocation) ||
-    line.attributes?.some(
-      ({ key }) => key !== THEMIVO_CART_TRANSFER_ATTRIBUTE,
-    ) ||
-    !Number.isInteger(quantity) ||
-    quantity < 1 ||
-    quantity > 999
-  ) {
-    throw new ThemivoError("cart_line_unsupported", 400);
-  }
 
   const [saved, rules] = await Promise.all([
     savedCartList(context, shopper),
@@ -1032,72 +1034,165 @@ async function saveCartItem(
   if (rules.hideButton.includes(productId)) {
     throw new ThemivoError("forbidden", 403);
   }
-  const listId =
-    saved?.id ?? (await createSavedCartList(context, shopper, listName));
-  const transferId = JSON.stringify([shopper.path, line.id, listId, quantity]);
-  const fingerprint = await cartSaveFingerprint(transferId);
-  // Keep each unfinished line recoverable without growing the session cookie indefinitely.
+  const matchesVariant = (item: ThemivoItem) =>
+    item.productId === productId && item.variantId === variantId;
+  const alreadySaved = () => new ThemivoError("cart_item_already_saved", 409);
+  const existing = saved?.items.find(matchesVariant);
+  const now = Date.now();
   const previous = session.get(PENDING_CART_SAVE) as
     | Record<string, number>
     | string
     | undefined;
-  const now = Date.now();
-  const pending =
-    typeof previous === "string"
-      ? { [await cartSaveFingerprint(previous)]: now + CART_SAVE_RETRY_TTL }
-      : Object.fromEntries(
-          Object.entries(previous ?? {}).filter(([, expires]) => expires > now),
-        );
-  const existing = saved?.items.find(
-    (item) => item.productId === productId && item.variantId === variantId,
+  const pending = Object.fromEntries(
+    Object.entries(typeof previous === "object" ? (previous ?? {}) : {}).filter(
+      ([, expires]) => expires > now,
+    ),
   );
+  if (!existing && Object.keys(pending).length >= MAX_PENDING_CART_SAVES) {
+    throw cartSaveIncomplete();
+  }
+  const listId =
+    saved?.id ?? (await createSavedCartList(context, shopper, listName));
+  const transfer = [
+    await storeKey(context),
+    shopper.path,
+    current.id,
+    line.id,
+    listId,
+    productId,
+    variantId,
+    quantity,
+  ];
+  let recoveryKey: string | undefined;
+
   if (existing) {
-    if (!pending[fingerprint] || existing.quantity !== quantity) {
-      throw new ThemivoError("cart_item_already_saved", 409);
+    const exactKey = await cartSaveFingerprint(transfer, existing.addedAt);
+    const listKey = await cartSaveFingerprint(
+      transfer,
+      saved?.version,
+      "list-version",
+    );
+    recoveryKey = [exactKey, listKey].find((key) => key && pending[key]);
+    if (!recoveryKey || existing.quantity !== quantity) {
+      throw alreadySaved();
     }
   } else {
-    if (
-      !pending[fingerprint] &&
-      Object.keys(pending).length >= MAX_PENDING_CART_SAVES
-    ) {
-      throw new ThemivoError("cart_transfer_incomplete", 409);
-    }
     const result = (await mutate(context, shopper, "/items", {
       method: "POST",
       body: { listId, productId, variantId, quantity },
-    })) as { changed: boolean };
-    if (!result.changed) {
-      throw new ThemivoError("cart_item_already_saved", 409);
+    }).catch((error: unknown) => {
+      if (!(error instanceof ThemivoError) || error.status >= 500) {
+        throw cartSaveIncomplete();
+      }
+      throw error;
+    })) as { changed?: boolean; state?: Snapshot } | null;
+    const receiptItem = result?.state?.items?.find(
+      (item) => item.listId === listId && matchesVariant(item),
+    );
+    const receiptVersion = result?.state?.lists?.find(
+      (list) => list.id === listId,
+    )?.version;
+    const receiptItemKey =
+      receiptItem?.quantity === quantity
+        ? await cartSaveFingerprint(transfer, receiptItem.addedAt)
+        : undefined;
+    if (result?.changed === true) {
+      // The mutation snapshot may omit item metadata. A matching list version
+      // can verify the write after a temporary failure reading the full list.
+      recoveryKey =
+        receiptItemKey ??
+        (await cartSaveFingerprint(transfer, receiptVersion, "list-version"));
+      if (recoveryKey) {
+        pending[recoveryKey] = now + CART_SAVE_RETRY_TTL;
+        session.set(PENDING_CART_SAVE, pending);
+      }
     }
-    pending[fingerprint] = now + CART_SAVE_RETRY_TTL;
-    session.set(PENDING_CART_SAVE, pending);
+
+    const refreshed = await savedCartList(context, shopper).catch(() => {
+      throw cartSaveIncomplete();
+    });
+    const confirmed =
+      refreshed?.id === listId
+        ? refreshed.items.find(matchesVariant)
+        : undefined;
+    if (result?.changed !== true) {
+      throw confirmed ? alreadySaved() : cartSaveIncomplete();
+    }
+
+    const exactKey = await cartSaveFingerprint(transfer, confirmed?.addedAt);
+    const listKey = await cartSaveFingerprint(
+      transfer,
+      refreshed?.version,
+      "list-version",
+    );
+    const verifiedKey = receiptItemKey ? exactKey : listKey;
+    if (
+      confirmed?.quantity !== quantity ||
+      (recoveryKey && recoveryKey !== verifiedKey)
+    ) {
+      throw cartSaveIncomplete();
+    }
+    if (exactKey && recoveryKey !== exactKey) {
+      if (recoveryKey) {
+        delete pending[recoveryKey];
+      }
+      recoveryKey = exactKey;
+      pending[recoveryKey] = now + CART_SAVE_RETRY_TTL;
+      session.set(PENDING_CART_SAVE, pending);
+    }
   }
 
-  const latest = await cart.get();
-  const currentLine = latest?.lines?.nodes?.find(({ id }) => id === line.id);
-  if (!latest || (currentLine && currentLine.quantity !== quantity)) {
-    throw new ThemivoError("cart_transfer_incomplete", 409);
-  }
-  let updated = latest;
-  if (currentLine) {
-    const result = await cart.removeLines([line.id]);
-    if (
-      result.errors?.length ||
-      result.userErrors?.length ||
-      !result.cart ||
-      result.cart.lines?.nodes?.some(({ id }) => id === line.id)
-    ) {
-      throw new ThemivoError("cart_transfer_incomplete", 409);
+  const updated = await removeSavedCartLine(cart, current.id, line);
+  if (recoveryKey) {
+    delete pending[recoveryKey];
+    if (Object.keys(pending).length) {
+      session.set(PENDING_CART_SAVE, pending);
+    } else {
+      session.unset(PENDING_CART_SAVE);
     }
-    updated = result.cart;
-  }
-  delete pending[fingerprint];
-  if (Object.keys(pending).length) {
-    session.set(PENDING_CART_SAVE, pending);
-  } else {
-    session.unset(PENDING_CART_SAVE);
   }
   return { cart: updated };
+}
+
+function cartSaveIncomplete() {
+  return new ThemivoError("cart_transfer_incomplete", 409);
+}
+
+async function removeSavedCartLine(
+  cart: Context["cart"],
+  cartId: string,
+  line: CartApiQueryFragment["lines"]["nodes"][number],
+) {
+  const latest = await cart.get().catch(() => {
+    throw cartSaveIncomplete();
+  });
+  if (!latest || latest.id !== cartId) {
+    throw cartSaveIncomplete();
+  }
+  const current = latest.lines?.nodes?.find(({ id }) => id === line.id);
+  if (!current) {
+    return latest;
+  }
+  if (
+    !canSaveCartLineForLater(current) ||
+    current.quantity !== line.quantity ||
+    current.merchandise.id !== line.merchandise.id ||
+    current.merchandise.product.id !== line.merchandise.product.id
+  ) {
+    throw cartSaveIncomplete();
+  }
+  const result = await cart.removeLines([line.id]).catch(() => {
+    throw cartSaveIncomplete();
+  });
+  if (
+    result.errors?.length ||
+    result.userErrors?.length ||
+    !result.cart?.lines ||
+    result.cart.lines.nodes.some(({ id }) => id === line.id)
+  ) {
+    throw cartSaveIncomplete();
+  }
+  return result.cart;
 }
 
 async function restoreCartItem(
@@ -1105,6 +1200,7 @@ async function restoreCartItem(
   shopper: Shopper,
   form: FormData,
   discard: boolean,
+  resolveMerchandise?: (item: ThemivoItem) => Promise<string | null>,
 ) {
   const productId = numericId(String(form.get("productId") ?? ""), "Product");
   const variant = String(form.get("variantId") ?? "");
@@ -1129,7 +1225,6 @@ async function restoreCartItem(
     return { cart: null };
   }
   if (
-    !variantId ||
     !Number.isSafeInteger(item.addedAt) ||
     !Number.isInteger(item.quantity) ||
     !item.quantity ||
@@ -1149,6 +1244,12 @@ async function restoreCartItem(
       ),
     );
   let alreadyAdded = findTransferredLine(current);
+  const merchandiseId = variantId
+    ? variantGid(variantId)
+    : (alreadyAdded?.merchandise.id ?? (await resolveMerchandise?.(item)));
+  if (!merchandiseId) {
+    throw new ThemivoError("not_found", 404);
+  }
   const incomplete = (cartData: typeof current) => ({
     cart: cartData,
     wishlistError: "wishlist.cartTransferIncomplete",
@@ -1186,7 +1287,7 @@ async function restoreCartItem(
           ])
         : await cart.addLines([
             {
-              merchandiseId: variantGid(variantId),
+              merchandiseId,
               quantity: item.quantity,
               attributes: [
                 { key: THEMIVO_CART_TRANSFER_ATTRIBUTE, value: marker },

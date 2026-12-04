@@ -74,7 +74,6 @@ export async function hydrateThemivoItems(
           savedVariant && "selectedOptions" in savedVariant
             ? savedVariant.selectedOptions
             : undefined,
-        resolvedVariantId: variant?.id ?? null,
         swatches: product.options.flatMap(({ name, optionValues }) =>
           optionValues.flatMap(({ name: value, swatch }) =>
             swatch?.color || swatch?.image?.previewImage

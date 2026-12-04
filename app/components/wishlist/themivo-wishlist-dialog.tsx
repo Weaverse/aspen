@@ -136,7 +136,7 @@ function WishlistPopup({
               aria-describedby={undefined}
               data-wishlist-mode="popup"
               className={cn(
-                "fixed z-10",
+                "fixed z-(--z-storefront-dialog)",
                 mobile
                   ? WISHLIST_POPUP_MOBILE_FRAME_CLASS
                   : WISHLIST_POPUP_DESKTOP_FRAME_CLASS,

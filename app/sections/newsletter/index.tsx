@@ -7,6 +7,7 @@ import type { SectionProps } from "~/components/section";
 import { Section } from "~/components/section";
 import type { loader as productRouteLoader } from "~/routes/($locale).products.$productHandle";
 import { cn } from "~/utils/cn";
+import { newsletterButtonColors } from "./newsletter-form";
 
 interface NewsletterProps extends SectionProps {
   mobileHeight?: number;
@@ -162,10 +163,7 @@ export const schema = createSchema({
         inputTextColor: "#343231",
         inputBorderColor: "#9D9D9D",
         placeholderColor: "#979797",
-        buttonBackgroundColor: "#4D4946",
-        buttonTextColor: "#F1EEEA",
-        buttonHoverBackgroundColor: "#FFFFFF",
-        buttonHoverTextColor: "#000000",
+        ...newsletterButtonColors,
         borderRadius: 8,
         buttonWidth: 83,
       },

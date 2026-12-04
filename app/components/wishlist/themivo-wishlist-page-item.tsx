@@ -181,7 +181,7 @@ export function WishlistPageItem({
   const list = layout === "list";
   const hasSwatches = item.swatches.length > 0;
   const fields = { productId: item.productId, variantId: item.variantId };
-  const canPurchase = Boolean(item.merchandiseId && (!saved || item.variantId));
+  const canPurchase = Boolean(item.merchandiseId);
   const purchaseLabel = canPurchase
     ? t("wishlist.itemAddToCart", undefined, "wishlist.addToBag")
     : t("product.soldOut");
@@ -207,7 +207,7 @@ export function WishlistPageItem({
         "min-w-0",
         list
           ? "grid grid-rows-[auto_1fr_auto] gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,2fr)_minmax(0,2fr)] lg:grid-rows-1 lg:items-center lg:gap-6"
-          : cn("flex flex-col gap-5 px-px", hasSwatches && "self-start"),
+          : "flex flex-col gap-5 px-px",
       )}
     >
       <div className="relative aspect-square overflow-hidden rounded-(--radius-md) bg-(--color-background-subtle)">
@@ -272,9 +272,8 @@ export function WishlistPageItem({
         <Link
           to={href}
           className={cn(
-            "wrap-anywhere font-semibold uppercase",
-            !list &&
-              "block text-start leading-(--body-base-line-height) text-body",
+            "block wrap-anywhere text-start font-semibold uppercase",
+            !list && "leading-(--body-base-line-height) text-body",
           )}
         >
           {item.title}

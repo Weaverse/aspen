@@ -190,12 +190,6 @@ export async function action({ request, context }: ActionFunctionArgs) {
         context,
         form,
         savedListName,
-        async (items) =>
-          new Map(
-            (await hydrateThemivoItems(context.storefront, items, [])).map(
-              (item) => [item.productId, item.resolvedVariantId],
-            ),
-          ),
       );
       return data(result, {
         headers: { "Cache-Control": "private, no-store" },

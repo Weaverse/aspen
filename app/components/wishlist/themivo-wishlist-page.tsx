@@ -11,7 +11,11 @@ import {
 } from "@phosphor-icons/react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useFetcher, useRouteLoaderData } from "react-router";
-import { Button, variants } from "~/components/button";
+import {
+  Button,
+  variants,
+  PRIMARY_ACTION_DESKTOP_HOVER,
+} from "~/components/button";
 import Link from "~/components/link";
 import { AddToCartButton } from "~/components/product/add-to-cart-button";
 import { useLocale } from "~/hooks/use-locale";
@@ -121,7 +125,11 @@ export function ThemivoWishlistPage({ wishlist }: { wishlist: Wishlist }) {
           to={to}
           variant={active ? "primary" : "outline"}
           aria-current={active ? "page" : undefined}
-          className={cn(control, "max-w-full whitespace-normal")}
+          className={cn(
+            control,
+            "max-w-full whitespace-normal",
+            active && PRIMARY_ACTION_DESKTOP_HOVER,
+          )}
         >
           {name} ({count})
         </Link>
@@ -462,12 +470,17 @@ function WishlistContents({
               </Button>
             </div>
           ) : (
-            <div className="hidden items-center gap-3 lg:flex">
+            <div
+              className={cn(
+                "items-center gap-3 lg:flex",
+                allowLayoutSwitch ? "flex" : "hidden",
+              )}
+            >
               {writable && (
                 <Button
                   variant="outline"
                   animate={false}
-                  className={control}
+                  className={cn(control, "hidden lg:inline-flex")}
                   onClick={() => setSelecting(true)}
                 >
                   {t("wishlist.select")} <CheckIcon size={14} />
@@ -590,7 +603,7 @@ function WishlistContents({
               <Link
                 to={appearance?.emptyButtonPath ?? "/collections/all"}
                 variant="primary"
-                className={cn(control, "mt-5")}
+                className={cn(control, "mt-5", PRIMARY_ACTION_DESKTOP_HOVER)}
               >
                 {t("wishlist.continueShopping")}
               </Link>

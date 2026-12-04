@@ -93,7 +93,7 @@ export function MobileMenu({
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
                 transition={{ duration: reduceMotion ? 0 : 0.2 }}
-                className="fixed inset-0 z-50 bg-black/50"
+                className="fixed inset-0 z-(--z-storefront-dialog-priority) bg-black/50"
               />
             </Dialog.Overlay>
           ) : null}
@@ -106,7 +106,7 @@ export function MobileMenu({
                 triggerRef.current?.focus({ preventScroll: true });
               }}
               aria-describedby={undefined}
-              className="fixed inset-y-0 left-0 z-50 w-full max-w-[360px] bg-transparent p-0 outline-hidden"
+              className="fixed inset-y-0 left-0 z-(--z-storefront-dialog-priority) w-full max-w-[360px] bg-transparent p-0 outline-hidden"
             >
               <motion.div
                 initial={{ x: reduceMotion ? 0 : "-100%" }}

@@ -28,7 +28,7 @@ export function AnimatedBottomSheet({ open, children }) {
                 // The cart drawer already owns the blurred page backdrop.
                 // A second animated blur repaints the cart on entry and exit.
                 className={clsx(
-                  "fixed inset-y-0 right-0 z-[60] bg-black/50",
+                  "fixed inset-y-0 right-0 z-(--z-storefront-dialog-sheet) bg-black/50",
                   CART_DRAWER_WIDTH_CLASS,
                   CART_DRAWER_RADIUS_CLASS,
                 )}
@@ -39,7 +39,7 @@ export function AnimatedBottomSheet({ open, children }) {
               onEscapeKeyDown={(event) => event.stopPropagation()}
               forceMount
               className={clsx(
-                "fixed right-0 bottom-0 z-[60]",
+                "fixed right-0 bottom-0 z-(--z-storefront-dialog-sheet)",
                 CART_DRAWER_WIDTH_CLASS,
               )}
               aria-describedby={undefined}

@@ -132,7 +132,7 @@ export function PredictiveSearchButtonDesktop({ setIsSearchOpen }) {
             <>
               <Dialog.Overlay forceMount>
                 <motion.div
-                  className="fixed inset-0 top-[calc(var(--height-nav)+var(--topbar-height))] z-9 bg-black/50 backdrop-blur-xs"
+                  className="fixed inset-0 top-[calc(var(--height-nav)+var(--topbar-height))] z-(--z-header-search) bg-black/50 backdrop-blur-xs"
                   initial={{ opacity: 0 }}
                   animate={{ opacity: 1 }}
                   exit={{ opacity: 0 }}
@@ -142,7 +142,7 @@ export function PredictiveSearchButtonDesktop({ setIsSearchOpen }) {
                 forceMount
                 onOpenAutoFocus={(event) => event.preventDefault()}
                 onCloseAutoFocus={(event) => event.preventDefault()}
-                className="fixed inset-x-0 top-[calc(var(--height-nav)+var(--topbar-height))] z-9"
+                className="fixed inset-x-0 top-[calc(var(--height-nav)+var(--topbar-height))] z-(--z-header-search)"
                 aria-describedby={undefined}
               >
                 <motion.div

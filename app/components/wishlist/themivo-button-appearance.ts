@@ -7,7 +7,15 @@ const BUTTON_SIZE = { sm: 32, md: 40, lg: 48 };
 
 export function themivoButtonAppearance(
   appearance: Appearance | undefined,
-  { iconOnly, fullWidth = false }: { iconOnly: boolean; fullWidth?: boolean },
+  {
+    iconOnly,
+    fullWidth = false,
+    wrapLabel = false,
+  }: {
+    iconOnly: boolean;
+    fullWidth?: boolean;
+    wrapLabel?: boolean;
+  },
 ): CSSProperties | undefined {
   if (!appearance) {
     return;
@@ -18,7 +26,8 @@ export function themivoButtonAppearance(
   const style: CSSProperties = {
     borderRadius: buttonRadius ?? undefined,
     width: fullWidth ? "100%" : iconOnly ? size : "auto",
-    height: size,
+    height: wrapLabel ? undefined : size,
+    minHeight: wrapLabel ? size : undefined,
   };
   if (!accent || !buttonPreset) {
     return style;
