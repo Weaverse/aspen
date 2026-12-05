@@ -1,9 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AppLoadContext } from "react-router";
-import { THEMIVO_CART_TRANSFER_ATTRIBUTE } from "../app/types/wishlist.ts";
+import {
+  canSaveCartLineForLater,
+  THEMIVO_CART_TRANSFER_ATTRIBUTE,
+  type ThemivoItem,
+} from "../app/types/wishlist.ts";
 import {
   changeThemivoList,
+  changeThemivoWishlistPageItems,
   checkThemivoPost,
   readThemivoHearts,
   readThemivoProductCount,
@@ -13,6 +18,7 @@ import {
   toggleThemivoHeart,
   transferThemivoCartItem,
 } from "../app/utils/themivo-wishlist.server.ts";
+import type * as ThemivoWishlistModule from "../app/utils/themivo-wishlist.server.ts";
 
 const productId = "gid://shopify/Product/632910392";
 const guest = "10000000-0000-4000-8000-000000000001";
@@ -51,6 +57,424 @@ function form(values: Record<string, string>) {
   }
   return result;
 }
+
+test("moving wishlist items to Saved for later preserves existing quantities and deletes only confirmed moves", async (t) => {
+  const ctx = context("wishlist-page-bulk-move", true);
+  const list = { id: "l_saved", kind: "saved_for_later", role: "owner" };
+  const entries = ["11", "22", "33"].map((variantId) => ({
+    listId: defaultList.id,
+    productId: "632910392",
+    variantId,
+  }));
+  const mutations: unknown[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    const pathname = new URL(url).pathname;
+    if (pathname.endsWith("/rules")) {
+      return Response.json({ hideButton: [], hidePrice: [] });
+    }
+    if (pathname.endsWith("/wishlist")) {
+      return Response.json({ lists: [defaultList, list], items: entries });
+    }
+    if (pathname.endsWith("/lists")) {
+      return Response.json({
+        lists: [
+          { ...list, items: [{ ...entries[0], listId: list.id, quantity: 5 }] },
+        ],
+      });
+    }
+    const { listId, variantId, quantity } = JSON.parse(String(init.body)) as {
+      listId: string;
+      variantId: string;
+      quantity?: number;
+    };
+    assert.match(pathname, /\/customers\/9001\/items$/);
+    mutations.push([init.method, listId, variantId, quantity]);
+    if (variantId === "33") {
+      return Response.json({ code: "unavailable" }, { status: 503 });
+    }
+    return Response.json({ changed: true });
+  });
+  const move = form({
+    intent: "move-items",
+    listId: defaultList.id,
+    toListId: "saved",
+  });
+  for (const { variantId } of entries) {
+    move.append(
+      "item",
+      `${productId}:gid://shopify/ProductVariant/${variantId}`,
+    );
+  }
+  const result = await changeThemivoWishlistPageItems(
+    ctx,
+    move,
+    "Saved for later",
+  );
+  assert.equal(result.changed, 2);
+  assert.ok(result.error);
+  assert.deepEqual(mutations, [
+    ["DELETE", defaultList.id, "11", undefined],
+    ["POST", list.id, "22", 1],
+    ["DELETE", defaultList.id, "22", undefined],
+    ["POST", list.id, "33", 1],
+  ]);
+});
+
+test("a product-level heart stays active after a round trip through Saved for later", async (t) => {
+  const ctx = context("wishlist-product-roundtrip", true);
+  const saved = { id: "l_saved", kind: "saved_for_later", role: "owner" };
+  const lists = [defaultList, saved];
+  const entries: ThemivoItem[] = [
+    snapshot.items[0],
+    { listId: saved.id, productId: "712340567", variantId: "" },
+  ];
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    const path = new URL(url).pathname;
+    if (path.endsWith("/rules")) {
+      return Response.json(rules);
+    }
+    if (path.endsWith("/wishlist")) {
+      return Response.json({ lists, items: entries });
+    }
+    if (path.endsWith("/lists")) {
+      return Response.json({
+        lists: [
+          {
+            ...saved,
+            items: entries.filter((item) => item.listId === saved.id),
+          },
+        ],
+      });
+    }
+    const body = JSON.parse(String(init.body)) as {
+      productId: string;
+      variantId?: string;
+      listId: string;
+      fromListId: string;
+      toListId: string;
+    };
+    if (path.endsWith("/items/move")) {
+      assert.equal(body.variantId, undefined);
+      const entry = entries.find(
+        ({ listId, productId, variantId }) =>
+          listId === body.fromListId &&
+          productId === body.productId &&
+          variantId === "",
+      );
+      assert.ok(entry);
+      entry.listId = body.toListId;
+    } else if (init.method === "POST") {
+      assert.equal(body.variantId, undefined);
+      entries.push({
+        productId: body.productId,
+        listId: body.listId,
+        variantId: "",
+      });
+    } else {
+      const index = entries.findIndex(
+        ({ listId, productId, variantId }) =>
+          listId === body.listId &&
+          productId === body.productId &&
+          variantId === body.variantId,
+      );
+      assert.notEqual(index, -1);
+      entries.splice(index, 1);
+    }
+    return Response.json({ changed: true });
+  });
+
+  for (const [listId, toListId] of [
+    [defaultList.id, "saved"],
+    ["saved", defaultList.id],
+  ]) {
+    assert.deepEqual(
+      await changeThemivoWishlistPageItems(
+        ctx,
+        form({ intent: "move-items", listId, toListId, item: `${productId}:` }),
+        "Saved for later",
+      ),
+      { changed: 1 },
+    );
+  }
+  const result = await readThemivoHearts(ctx);
+  assert.deepEqual(result.productIds, [productId]);
+  assert.deepEqual(result.savedVariantIds, []);
+  assert.equal(result.savedProductCount, 1);
+  assert.equal(entries.filter(({ listId }) => listId === saved.id).length, 1);
+});
+
+test("restoring a product-only save resolves merchandise before claiming its original entry", async (t) => {
+  const ctx = context("wishlist-restore-product-only", true);
+  const item = {
+    listId: "l_saved",
+    productId: "632910392",
+    variantId: "",
+    quantity: 1,
+    addedAt: 100,
+  };
+  const events: string[] = [];
+  const get = t.mock.fn(async () => ({ id: "cart", lines: { nodes: [] } }));
+  const addLines = t.mock.fn(async (lines: unknown[]) => {
+    events.push("cart");
+    return { cart: { id: "cart", lines: { nodes: lines } } };
+  });
+  Object.assign(ctx, { cart: { get, addLines } });
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    if (url.endsWith("/lists")) {
+      return Response.json({
+        lists: [
+          {
+            id: item.listId,
+            kind: "saved_for_later",
+            role: "owner",
+            items: [item],
+          },
+        ],
+      });
+    }
+    assert.equal(init.method, "DELETE");
+    assert.deepEqual(JSON.parse(String(init.body)), {
+      listId: item.listId,
+      productId: item.productId,
+      variantId: "",
+    });
+    events.push("claim");
+    return Response.json({ changed: true });
+  });
+  const fields = form({ productId, variantId: "" });
+  await assert.rejects(
+    transferThemivoCartItem(
+      ctx,
+      "restore",
+      fields,
+      undefined,
+      async () => null,
+    ),
+    { code: "not_found" },
+  );
+  assert.deepEqual(events, []);
+  const merchandiseId = "gid://shopify/ProductVariant/123";
+  const result = await transferThemivoCartItem(
+    ctx,
+    "restore",
+    fields,
+    undefined,
+    async (entry) => {
+      assert.deepEqual(entry, item);
+      events.push("resolve");
+      return merchandiseId;
+    },
+  );
+  assert.equal(result.wishlistError, undefined);
+  assert.deepEqual(events, ["resolve", "claim", "cart"]);
+  assert.deepEqual(addLines.mock.calls[0].arguments[0], [
+    {
+      merchandiseId,
+      quantity: 1,
+      attributes: [
+        {
+          key: THEMIVO_CART_TRANSFER_ATTRIBUTE,
+          value: JSON.stringify([
+            item.listId,
+            item.productId,
+            "",
+            item.addedAt,
+          ]),
+        },
+      ],
+    },
+  ]);
+});
+
+test("moving saved items uses one Themivo operation per variant and keeps later saves", async (t) => {
+  const ctx = context("wishlist-page-move-from-saved", true);
+  const saved = { id: "l_saved", kind: "saved_for_later", role: "owner" };
+  const target = { ...defaultList, id: "l_destination" };
+  const entries = new Map(
+    ["11", "22", "33"].map((variantId) => [
+      variantId,
+      {
+        listId: saved.id,
+        productId: "632910392",
+        variantId,
+        quantity: 5,
+        addedAt: 100,
+      },
+    ]),
+  );
+  const targetQuantities = new Map([["22", 1]]);
+  const writes: unknown[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    const pathname = new URL(url).pathname;
+    if (pathname.endsWith("/rules")) {
+      return Response.json({ hideButton: [], hidePrice: [] });
+    }
+    if (pathname.endsWith("/wishlist")) {
+      return Response.json({ lists: [defaultList, target, saved], items: [] });
+    }
+    if (pathname.endsWith("/lists")) {
+      return Response.json({
+        lists: [{ ...saved, items: [...entries.values()] }],
+      });
+    }
+    assert.equal(pathname, "/api/v1/customers/9001/items/move");
+    assert.equal(init.method, "POST");
+    const payload = JSON.parse(String(init.body)) as {
+      fromListId: string;
+      toListId: string;
+      productId: string;
+      variantId: string;
+    };
+    writes.push(payload);
+    if (payload.variantId === "33") {
+      return Response.json({ changed: false });
+    }
+    const source = entries.get(payload.variantId);
+    assert.ok(source);
+    entries.delete(payload.variantId);
+    if (!targetQuantities.has(payload.variantId)) {
+      targetQuantities.set(payload.variantId, source.quantity);
+    }
+    if (payload.variantId === "11") {
+      // Another worker saves this variant after Themivo commits the move.
+      entries.set(payload.variantId, { ...source, quantity: 7, addedAt: 200 });
+    }
+    return Response.json({ changed: true });
+  });
+  const move = form({
+    intent: "move-items",
+    listId: "saved",
+    toListId: target.id,
+  });
+  for (const { variantId } of entries.values()) {
+    move.append(
+      "item",
+      `${productId}:gid://shopify/ProductVariant/${variantId}`,
+    );
+  }
+  const result = await changeThemivoWishlistPageItems(
+    ctx,
+    move,
+    "Saved for later",
+  );
+  assert.deepEqual(result, { changed: 2, error: "wishlist.notFound" });
+  assert.deepEqual(
+    writes,
+    ["11", "22", "33"].map((variantId) => ({
+      fromListId: saved.id,
+      toListId: target.id,
+      productId: "632910392",
+      variantId,
+    })),
+  );
+  assert.equal(entries.get("11")?.quantity, 7);
+  assert.equal(entries.get("11")?.addedAt, 200);
+  assert.equal(entries.has("22"), false);
+  assert.equal(entries.get("33")?.quantity, 5);
+  assert.equal(targetQuantities.get("22"), 1);
+});
+
+test("collaborators can move and remove selected items from all pages of an editable list", async (t) => {
+  const shared = { id: "l_shared", role: "editor" };
+  const item = { listId: shared.id, productId: "632910392", variantId: "11" };
+  const selectedKey = `${productId}:gid://shopify/ProductVariant/11`;
+  const calls: unknown[] = [];
+  t.mock.method(
+    globalThis,
+    "fetch",
+    async (input: string, init: RequestInit) => {
+      const url = new URL(input);
+      const { pathname } = url;
+      if (pathname.endsWith("/rules")) {
+        return Response.json({ hideButton: [], hidePrice: [] });
+      }
+      if (pathname.endsWith("/wishlist")) {
+        return Response.json({ ...snapshot, lists: [defaultList, shared] });
+      }
+      if (pathname.endsWith("/lists/l_shared/items")) {
+        assert.equal(pathname, "/api/v1/customers/9001/lists/l_shared/items");
+        const cursor = url.searchParams.get("cursor");
+        calls.push(cursor);
+        return cursor
+          ? Response.json({ items: [item], nextCursor: null })
+          : Response.json({ items: [], nextCursor: "next-page" });
+      }
+      calls.push([init.method, pathname, JSON.parse(String(init.body))]);
+      return Response.json({ changed: true });
+    },
+  );
+  for (const intent of ["move-items", "remove-items"]) {
+    assert.deepEqual(
+      await changeThemivoWishlistPageItems(
+        context("collaborator-bulk-actions", true),
+        form({
+          intent,
+          listId: shared.id,
+          toListId: defaultList.id,
+          item: selectedKey,
+        }),
+        undefined,
+      ),
+      { changed: 1 },
+    );
+  }
+  assert.deepEqual(calls, [
+    null,
+    "next-page",
+    [
+      "POST",
+      "/api/v1/customers/9001/items/move",
+      {
+        productId: item.productId,
+        variantId: "11",
+        fromListId: shared.id,
+        toListId: defaultList.id,
+      },
+    ],
+    null,
+    "next-page",
+    ["DELETE", "/api/v1/customers/9001/items", item],
+  ]);
+});
+
+test("bulk actions reject viewers and missing selections before writing", async (t) => {
+  const viewer = { id: "l_readonly", role: "viewer" };
+  const editor = { id: "l_editable", role: "editor" };
+  const reads: string[] = [];
+  t.mock.method(
+    globalThis,
+    "fetch",
+    async (input: string, init: RequestInit) => {
+      const { pathname } = new URL(input);
+      assert.equal(init.method, "GET");
+      if (pathname.endsWith("/rules")) {
+        return Response.json({ hideButton: [], hidePrice: [] });
+      }
+      if (pathname.endsWith("/wishlist")) {
+        return Response.json({
+          ...snapshot,
+          lists: [defaultList, viewer, editor],
+        });
+      }
+      reads.push(pathname);
+      return Response.json({ items: [], nextCursor: null });
+    },
+  );
+  for (const [listId, code] of [
+    [viewer.id, "forbidden"],
+    [editor.id, "not_found"],
+  ]) {
+    await assert.rejects(
+      changeThemivoWishlistPageItems(
+        context("collaborator-bulk-permissions", true),
+        form({ intent: "remove-items", listId, item: `${productId}:` }),
+        undefined,
+      ),
+      { code },
+    );
+  }
+  assert.deepEqual(reads, ["/api/v1/customers/9001/lists/l_editable/items"]);
+});
 
 test("missing or blank secret keeps the native provider selected", () => {
   assert.equal(themivoEnabled(context()), false);
@@ -449,93 +873,333 @@ test("product counts are cached by key and product and use a bounded upstream bu
   assert.equal(fetchCount.mock.callCount(), 41);
 });
 
-test("save retries one line even after a different line has been saved", async (t) => {
-  const ctx = context("cart-save-key", false, guest);
-  const line = {
-    id: "cart-line",
-    quantity: 2,
-    merchandise: {
-      id: "gid://shopify/ProductVariant/123",
-      product: { id: productId },
+for (const replaced of [false, true]) {
+  test(
+    replaced
+      ? "save retry keeps the cart line if the saved entry was replaced"
+      : "save retries one line even after a different line has been saved",
+    async (t) => {
+      const ctx = context("cart-save-key", false, guest);
+      const line = {
+        id: "cart-line",
+        quantity: 2,
+        merchandise: {
+          id: "gid://shopify/ProductVariant/123",
+          product: { id: productId },
+        },
+      };
+      const secondLine = {
+        ...line,
+        id: "cart-line-2",
+        merchandise: {
+          ...line.merchandise,
+          id: "gid://shopify/ProductVariant/124",
+        },
+      };
+      let lines = [line, secondLine];
+      const cart = () => ({ id: "cart", lines: { nodes: lines } });
+      const saved: {
+        productId: string;
+        variantId: string;
+        quantity: number;
+        addedAt: number;
+      }[] = [];
+      let listCreated = false;
+      const removal = t.mock.fn(async ([id]: string[]) => {
+        const variant = id === line.id ? "123" : "124";
+        assert.ok(saved.some(({ variantId }) => variantId === variant));
+        if (removal.mock.callCount() === 0) {
+          return { cart: cart(), userErrors: [{ message: "Retry" }] };
+        }
+        lines = lines.filter((item) => item.id !== id);
+        return { cart: cart() };
+      });
+      Object.assign(ctx, {
+        cart: { get: async () => cart(), removeLines: removal },
+      });
+      t.mock.method(
+        globalThis,
+        "fetch",
+        async (url: string, init: RequestInit) => {
+          if (url.endsWith("/rules")) {
+            return Response.json(rules);
+          }
+          if (url.endsWith("/lists") && init.method === "GET") {
+            return Response.json({
+              lists: listCreated
+                ? [
+                    {
+                      id: "l_cart",
+                      kind: "saved_for_later",
+                      role: "owner",
+                      items: saved,
+                    },
+                  ]
+                : [],
+            });
+          }
+          if (url.endsWith("/lists")) {
+            assert.deepEqual(JSON.parse(String(init.body)), {
+              name: "Saved for later",
+              kind: "saved_for_later",
+            });
+            listCreated = true;
+            return Response.json({ listId: "l_cart" });
+          }
+          const variant = saved.length ? "124" : "123";
+          assert.deepEqual(JSON.parse(String(init.body)), {
+            listId: "l_cart",
+            productId: "632910392",
+            variantId: variant,
+            quantity: 2,
+          });
+          assert.ok(!saved.some(({ variantId }) => variantId === variant));
+          saved.push({
+            productId: "632910392",
+            variantId: variant,
+            quantity: 2,
+            addedAt: saved.length + 1,
+          });
+          return Response.json({ changed: true });
+        },
+      );
+      const save = (lineId = line.id) =>
+        transferThemivoCartItem(ctx, "save", form({ lineId }));
+      await assert.rejects(
+        save,
+        (error) =>
+          error instanceof ThemivoError &&
+          error.code === "cart_transfer_incomplete",
+      );
+      assert.deepEqual((await save(secondLine.id)).cart?.lines?.nodes, [line]);
+      if (replaced) {
+        saved[0].addedAt += 10;
+        await assert.rejects(
+          save(),
+          (error) =>
+            error instanceof ThemivoError &&
+            error.code === "cart_item_already_saved",
+        );
+        assert.deepEqual(lines, [line]);
+        assert.equal(removal.mock.callCount(), 2);
+        return;
+      }
+      assert.deepEqual((await save()).cart?.lines?.nodes, []);
+      assert.equal(saved.length, 2);
+      assert.equal(removal.mock.callCount(), 3);
     },
-  };
-  const secondLine = {
-    ...line,
-    id: "cart-line-2",
-    merchandise: {
-      ...line.merchandise,
-      id: "gid://shopify/ProductVariant/124",
-    },
-  };
-  let lines = [line, secondLine];
-  const cart = () => ({ id: "cart", lines: { nodes: lines } });
-  const saved: Array<{
-    productId: string;
-    variantId: string;
-    quantity: number;
-  }> = [];
-  let listCreated = false;
-  const removal = t.mock.fn(async ([id]: string[]) => {
-    const variant = id === line.id ? "123" : "124";
-    assert.ok(saved.some(({ variantId }) => variantId === variant));
-    if (removal.mock.callCount() === 0) {
-      return { cart: cart(), userErrors: [{ message: "Retry" }] };
-    }
-    lines = lines.filter((item) => item.id !== id);
-    return { cart: cart() };
-  });
-  Object.assign(ctx, {
-    cart: { get: async () => cart(), removeLines: removal },
-  });
-  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
-    if (url.endsWith("/rules")) {
-      return Response.json(rules);
-    }
-    if (url.endsWith("/lists") && init.method === "GET") {
+  );
+}
+
+for (const scenario of ["entry", "list version", "replaced entry"] as const) {
+  test(`save retries after a temporary failure reading the saved list: ${scenario}`, async (t) => {
+    const ctx = context(`save-list-read-${scenario}`, false, guest);
+    const line = {
+      id: "cart-line",
+      quantity: 2,
+      merchandise: {
+        id: "gid://shopify/ProductVariant/123",
+        product: { id: productId },
+      },
+    };
+    const identity = {
+      listId: "l_cart",
+      productId: "632910392",
+      variantId: "123",
+    };
+    let saved: ThemivoItem | undefined;
+    let version = 1;
+    let listReads = 0;
+    let lines = [line];
+    const cart = () => ({ id: "cart", lines: { nodes: lines } });
+    const removeLines = t.mock.fn(async () => {
+      lines = [];
+      return { cart: cart() };
+    });
+    Object.assign(ctx, { cart: { get: async () => cart(), removeLines } });
+    const list = () => ({
+      id: identity.listId,
+      version,
+      kind: "saved_for_later",
+      role: "owner",
+    });
+    const add = t.mock.fn(() => {
+      saved = { ...identity, addedAt: 100, quantity: 2 };
+      version += 1;
       return Response.json({
-        lists: listCreated
-          ? [
+        changed: true,
+        state: {
+          lists: [list()],
+          items: [scenario === "entry" ? saved : identity],
+        },
+      });
+    });
+    t.mock.method(
+      globalThis,
+      "fetch",
+      async (url: string, init: RequestInit) => {
+        if (url.endsWith("/rules")) {
+          return Response.json(rules);
+        }
+        if (url.endsWith("/lists")) {
+          listReads += 1;
+          if (listReads === 2) {
+            return Response.json({ code: "unavailable" }, { status: 503 });
+          }
+          return Response.json({
+            lists: [{ ...list(), items: saved ? [saved] : [] }],
+          });
+        }
+        assert.ok(url.endsWith("/items"));
+        assert.equal(init.method, "POST");
+        return add();
+      },
+    );
+
+    const save = () =>
+      transferThemivoCartItem(ctx, "save", form({ lineId: line.id }));
+    await assert.rejects(save, { code: "cart_transfer_incomplete" });
+    assert.deepEqual(lines, [line]);
+    assert.ok(saved);
+    if (scenario === "replaced entry") {
+      saved.addedAt = 200;
+      version += 2;
+      await assert.rejects(save, { code: "cart_item_already_saved" });
+      assert.equal(removeLines.mock.callCount(), 0);
+      assert.deepEqual(lines, [line]);
+    } else {
+      if (scenario === "entry") {
+        version += 1;
+      }
+      assert.deepEqual(await save(), {
+        cart: { id: "cart", lines: { nodes: [] } },
+      });
+      assert.equal(removeLines.mock.callCount(), 1);
+      assert.equal(ctx.session.get("themivoPendingCartSave"), undefined);
+    }
+    assert.equal(add.mock.callCount(), 1);
+  });
+}
+
+for (const scenario of [
+  "already saved",
+  "same quantity",
+  "saved concurrently",
+  "unconfirmed",
+  "wrong quantity",
+]) {
+  test(`save retains the cart line when the saved quantity cannot be attributed to this transfer: ${scenario}`, async (t) => {
+    const ctx = context(`duplicate-${scenario}`, false, guest);
+    const line = {
+      id: "cart-line",
+      quantity: 2,
+      merchandise: {
+        id: "gid://shopify/ProductVariant/123",
+        product: { id: productId },
+      },
+    };
+    const duplicate = {
+      productId: "632910392",
+      variantId: "123",
+      quantity: scenario === "same quantity" ? 2 : 1,
+      addedAt: 12345,
+    };
+    const other = { ...duplicate, variantId: "456" };
+    const previouslySaved =
+      scenario === "already saved" || scenario === "same quantity";
+    const saved = previouslySaved ? [other, duplicate] : [other];
+    const cart = { id: "cart", lines: { nodes: [line] } };
+    const removal = t.mock.fn(async () => ({
+      cart: { ...cart, lines: { nodes: [] } },
+    }));
+    Object.assign(ctx, {
+      cart: { get: async () => cart, removeLines: removal },
+    });
+    const add = t.mock.fn(() => {
+      if (scenario === "saved concurrently" || scenario === "wrong quantity") {
+        saved.push(duplicate);
+      }
+      return Response.json({ changed: scenario === "wrong quantity" });
+    });
+    t.mock.method(
+      globalThis,
+      "fetch",
+      async (url: string, init: RequestInit) => {
+        if (url.endsWith("/rules")) {
+          return Response.json(rules);
+        }
+        if (url.endsWith("/lists") && init.method === "GET") {
+          return Response.json({
+            lists: [
               {
                 id: "l_cart",
                 kind: "saved_for_later",
                 role: "owner",
                 items: saved,
               },
-            ]
-          : [],
-      });
-    }
-    if (url.endsWith("/lists")) {
-      assert.deepEqual(JSON.parse(String(init.body)), {
-        name: "Saved for later",
-        kind: "saved_for_later",
-      });
-      listCreated = true;
-      return Response.json({ listId: "l_cart" });
-    }
-    const variant = saved.length ? "124" : "123";
-    assert.deepEqual(JSON.parse(String(init.body)), {
-      listId: "l_cart",
-      productId: "632910392",
-      variantId: variant,
-      quantity: 2,
-    });
-    assert.ok(!saved.some(({ variantId }) => variantId === variant));
-    saved.push({ productId: "632910392", variantId: variant, quantity: 2 });
-    return Response.json({ changed: true });
+            ],
+          });
+        }
+        assert.equal(init.method, "POST");
+        assert.ok(url.endsWith("/items"));
+        return add();
+      },
+    );
+
+    const expectedError =
+      scenario === "unconfirmed" || scenario === "wrong quantity"
+        ? "cart_transfer_incomplete"
+        : "cart_item_already_saved";
+    await assert.rejects(
+      transferThemivoCartItem(ctx, "save", form({ lineId: line.id })),
+      (error) => error instanceof ThemivoError && error.code === expectedError,
+    );
+    assert.equal(removal.mock.callCount(), 0);
+    assert.deepEqual(cart.lines.nodes, [line]);
+    assert.deepEqual(
+      saved,
+      scenario === "unconfirmed" ? [other] : [other, duplicate],
+    );
+    assert.equal(add.mock.callCount(), previouslySaved ? 0 : 1);
   });
-  const save = (lineId = line.id) =>
-    transferThemivoCartItem(ctx, "save", form({ lineId }));
-  await assert.rejects(
-    save,
-    (error) =>
-      error instanceof ThemivoError &&
-      error.code === "cart_transfer_incomplete",
+}
+
+test("save leaves unsupported cart lines in place without writing to Themivo", async (t) => {
+  const ctx = context("unsupported-cart-save", false, guest);
+  const line = {
+    id: "cart-line",
+    quantity: 1,
+  };
+  const unsupported = [
+    { ...line, quantity: 0 },
+    { ...line, quantity: 1.5 },
+    { ...line, quantity: 1000 },
+    { ...line, sellingPlanAllocation: { sellingPlan: { id: "plan" } } },
+    { ...line, attributes: [{ key: "Engraving" }] },
+  ];
+  const fetch = t.mock.method(globalThis, "fetch", async () => {
+    throw new Error("Unexpected Themivo request");
+  });
+  const removeLines = t.mock.fn();
+  for (const item of unsupported) {
+    assert.equal(canSaveCartLineForLater(item), false);
+    const cart = { id: "cart", lines: { nodes: [item] } };
+    Object.assign(ctx, { cart: { get: async () => cart, removeLines } });
+    assert.deepEqual(
+      await transferThemivoCartItem(ctx, "save", form({ lineId: item.id })),
+      { cart },
+    );
+  }
+  assert.equal(fetch.mock.callCount(), 0);
+  assert.equal(removeLines.mock.callCount(), 0);
+  assert.equal(
+    canSaveCartLineForLater({
+      ...line,
+      quantity: 999,
+      attributes: [{ key: THEMIVO_CART_TRANSFER_ATTRIBUTE }],
+    }),
+    true,
   );
-  assert.deepEqual((await save(secondLine.id)).cart?.lines?.nodes, [line]);
-  assert.deepEqual((await save()).cart?.lines?.nodes, []);
-  assert.equal(saved.length, 2);
-  assert.equal(removal.mock.callCount(), 3);
 });
 
 // Separate module URLs give each simulated worker its own cartTransfers map.
@@ -545,7 +1209,7 @@ async function restoreWorker(name: string) {
       `../app/utils/themivo-wishlist.server.ts?restore-worker=${name}`,
       import.meta.url,
     ).href
-  )) as typeof import("../app/utils/themivo-wishlist.server.ts");
+  )) as typeof ThemivoWishlistModule;
 }
 
 for (const scenario of [
@@ -598,11 +1262,11 @@ for (const scenario of [
       item.variantId,
       item.addedAt,
     ]);
-    let lines: Array<{
+    let lines: {
       id: string;
       quantity: number;
-      attributes: Array<{ key: string; value: string }>;
-    }> = [];
+      attributes: { key: string; value: string }[];
+    }[] = [];
     if (scenario === "legacy") {
       lines = [
         {
@@ -615,10 +1279,10 @@ for (const scenario of [
     const cart = () => structuredClone({ id: "cart", lines: { nodes: lines } });
     const addLines = t.mock.fn(
       async (
-        items: Array<{
+        items: {
           quantity: number;
-          attributes: Array<{ key: string; value: string }>;
-        }>,
+          attributes: { key: string; value: string }[];
+        }[],
       ) => {
         if (!concurrent) {
           assert.equal(claimed, true);
@@ -649,7 +1313,7 @@ for (const scenario of [
       },
     );
     const updateLines = t.mock.fn(
-      async ([update]: Array<{ id: string; quantity: number }>) => {
+      async ([update]: { id: string; quantity: number }[]) => {
         assert.equal(claimed, true);
         const line = lines.find((entry) => entry.id === update.id);
         assert.ok(line);

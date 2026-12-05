@@ -1,30 +1,34 @@
-import { ShopPayButton as HydrogenShopPayButton } from "@shopify/hydrogen/react";
+import { getShopPayButtonUrl } from "@shopify/hydrogen";
+import { useTranslation } from "@weaverse/hydrogen/react-router";
 
-/** Keep Aspen's buy-box sizing while using the new same-origin Shop Pay link. */
 export function ShopPayButton({
-  width = "100%",
   variantIdsAndQuantities,
 }: {
-  width?: string;
-  storeDomain?: string;
-  variantIdsAndQuantities: Array<{
+  variantIdsAndQuantities: {
     id: string;
     quantity: number;
-    sellingPlanId?: string;
-  }>;
+  }[];
 }) {
+  const { t } = useTranslation();
+  const href = getShopPayButtonUrl({ variants: variantIdsAndQuantities });
+  if (!href) {
+    return null;
+  }
+
   return (
-    <div style={{ width, minHeight: "var(--shop-pay-button-height)" }}>
-      <HydrogenShopPayButton
-        width="100%"
-        variants={variantIdsAndQuantities.map(
-          ({ id, quantity, sellingPlanId }) => ({
-            id,
-            quantity,
-            sellingPlanId,
-          }),
-        )}
+    <a
+      aria-label={t("product.buyWithShopPay")}
+      className="flex w-full items-center justify-center rounded-[var(--Radius-border-radius-sm,var(--radius-sm,8px))] bg-shop-pay px-6 py-5 transition-colors hover:bg-shop-pay-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-body motion-reduce:transition-none"
+      href={href}
+    >
+      {/* oxlint-disable-next-line nextjs/no-img-element -- The Figma logo is a small, dimensioned local asset. */}
+      <img
+        alt=""
+        className="h-4 w-auto"
+        height={164}
+        src="/assets/product/shop-pay.png"
+        width={683}
       />
-    </div>
+    </a>
   );
 }

@@ -2,7 +2,7 @@ import { StarIcon } from "@phosphor-icons/react";
 import { useTranslation } from "@weaverse/hydrogen/react-router";
 import { useEffect, useId, useRef, useState } from "react";
 import { useFetcher, useLoaderData } from "react-router";
-import { Button } from "~/components/button";
+import { Button, PRIMARY_ACTION_DESKTOP_HOVER } from "~/components/button";
 import { ProgressBar } from "~/components/progress-bar";
 import { StarRating } from "~/components/star-rating";
 import type { loader as productRouteLoader } from "~/routes/($locale).products.$productHandle";
@@ -109,7 +109,7 @@ export function ReviewForm({ reviews }: { reviews: JudgemeReviewsData }) {
 
         <Button
           variant="primary"
-          className="mx-auto min-h-14 rounded-lg px-8 md:mx-0 md:px-6 lg:h-[54px] lg:min-h-[54px] lg:shrink-0 lg:px-6"
+          className={`mx-auto min-h-14 rounded-lg px-8 md:mx-0 md:px-6 lg:h-[54px] lg:min-h-[54px] lg:shrink-0 lg:px-6 ${PRIMARY_ACTION_DESKTOP_HOVER}`}
           onClick={() => {
             setIsSuccessVisible(false);
             setIsFormVisible((visible) => !visible);
@@ -205,6 +205,7 @@ export function ReviewForm({ reviews }: { reviews: JudgemeReviewsData }) {
             </Button>
             <Button
               type="submit"
+              className={PRIMARY_ACTION_DESKTOP_HOVER}
               loading={fetcher.state === "submitting"}
               disabled={rating === 0 || fetcher.state !== "idle"}
             >

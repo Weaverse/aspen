@@ -32,7 +32,6 @@ type AppearanceConfig = {
     collaborators?: boolean;
   };
   toast?: { enabled?: boolean; position?: string };
-  header?: { showCount?: boolean };
   launcher?: { enabled?: boolean; position?: string };
   style?: {
     icon?: string;
@@ -151,7 +150,6 @@ function normalizeAppearance(config: AppearanceConfig) {
         : null,
     multipleLists: config.features?.multipleLists !== false,
     collaborators: config.features?.collaborators !== false,
-    showHeaderCount: config.header?.showCount !== false,
     launcherPosition:
       config.launcher?.enabled === true
         ? position(config.launcher.position)

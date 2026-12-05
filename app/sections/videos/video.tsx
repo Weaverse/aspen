@@ -1,3 +1,4 @@
+import { PRIMARY_ACTION_DESKTOP_HOVER } from "~/components/button";
 import { EyeIcon } from "@phosphor-icons/react";
 import {
   createSchema,
@@ -192,14 +193,16 @@ let VideoItem = forwardRef<HTMLDivElement, VideoItemProps>((props, ref) => {
                       },
                     ]}
                     containerClassName="min-w-0 max-w-full"
-                    className="flex! h-auto! min-h-7 max-w-full min-w-0! items-center! justify-center! whitespace-normal [overflow-wrap:anywhere]"
+                    className={cn(
+                      "flex! h-auto! min-h-7 max-w-full min-w-0! items-center! justify-center! whitespace-normal bg-[var(--videos-atc-background,var(--btn-primary-bg))] text-[color:var(--videos-atc-text,var(--btn-primary-text))] [overflow-wrap:anywhere]",
+                      PRIMARY_ACTION_DESKTOP_HOVER,
+                      "max-desktop:hover:bg-[var(--videos-atc-background,var(--btn-primary-bg))] max-desktop:hover:text-[color:var(--videos-atc-text,var(--btn-primary-text))]",
+                    )}
                     style={{
                       padding:
                         "var(--videos-atc-padding-vertical, 8px) var(--videos-atc-padding-horizontal, 12px)",
                       gap: "var(--videos-atc-gap, 8px)",
                       borderRadius: "var(--videos-atc-radius, 8px)",
-                      background: "var(--videos-atc-background, #4D4946)",
-                      color: "var(--videos-atc-text, #F1EEEA)",
                       fontFamily: "var(--videos-atc-font-family, 'DM Sans')",
                       fontSize: "var(--videos-atc-font-size, 12px)",
                       fontStyle: "var(--videos-atc-font-style, normal)",

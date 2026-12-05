@@ -109,13 +109,13 @@ export function ZoomModal({
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
         <Dialog.Overlay
-          className="fixed inset-0 z-10 bg-white data-[state=open]:animate-fade-in"
+          className="fixed inset-0 z-(--z-storefront-dialog) bg-white data-[state=open]:animate-fade-in"
           style={{ "--fade-in-duration": "100ms" } as React.CSSProperties}
         />
         <Dialog.Content
           onCloseAutoFocus={(e) => e.preventDefault()}
           className={clsx([
-            "fixed inset-0 z-10 w-screen",
+            "fixed inset-0 z-(--z-storefront-dialog) w-screen",
             "data-[state=open]:animate-slide-up",
           ])}
           style={

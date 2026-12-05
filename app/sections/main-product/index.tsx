@@ -1,3 +1,4 @@
+import { PRIMARY_ACTION_DESKTOP_HOVER } from "~/components/button";
 import { PackageIcon } from "@phosphor-icons/react";
 import type {
   MoneyV2,
@@ -91,7 +92,7 @@ const ProductInformation = forwardRef<
   const translateText = useTranslatedText();
 
   const { t } = useTranslation();
-  const { product, storeDomain } = useLoaderData<typeof productRouteLoader>();
+  const { product } = useLoaderData<typeof productRouteLoader>();
 
   // Optimistically selects a variant with given available variant information
   const selectedVariant = useSelectedVariant(product);
@@ -157,9 +158,8 @@ const ProductInformation = forwardRef<
     showWishlist,
     wishlistOnImage,
     wishlistBelowCart,
-    formClassName,
     imagePosition,
-    useAspenImageAppearance,
+    useAspenAppearance,
   } = useProductWishlist(showAspenWishlist);
 
   const soldOutText = translateText(
@@ -232,6 +232,14 @@ const ProductInformation = forwardRef<
     } else {
       atcButtonText = soldOutText;
     }
+    const formWishlist = showWishlist && !wishlistOnImage && (
+      <ProductWishlistButton
+        productId={product.id}
+        variantId={selectedVariant.id}
+        productTitle={title}
+        useAspenAppearance={wishlistBelowCart && useAspenAppearance}
+      />
+    );
 
     return (
       <Section
@@ -259,7 +267,7 @@ const ProductInformation = forwardRef<
                 variantId={selectedVariant?.id}
                 productTitle={title}
                 className={clsx("absolute z-20", imagePosition)}
-                useAspenAppearance={useAspenImageAppearance}
+                useAspenAppearance={useAspenAppearance}
               />
             )}
             <ProductMedia
@@ -430,7 +438,7 @@ const ProductInformation = forwardRef<
               </div>
 
               {combinedListingTarget && (
-                <div className="mt-8 w-full space-y-3 md:mt-0 lg:mt-8">
+                <div className="mt-8 flex w-full flex-col gap-3 md:mt-0 lg:mt-8">
                   <Link
                     to={combinedListingTarget}
                     variant="primary"
@@ -438,24 +446,11 @@ const ProductInformation = forwardRef<
                   >
                     {t("product.selectOptions")}
                   </Link>
-                  {wishlistBelowCart && (
-                    <ProductWishlistButton
-                      productId={product.id}
-                      variantId={selectedVariant.id}
-                      productTitle={title}
-                    />
-                  )}
+                  {wishlistBelowCart && formWishlist}
                 </div>
               )}
               {!combinedListing && (
-                <div
-                  className="sp-button mt-8 w-full space-y-3 md:mt-0 lg:mt-8"
-                  style={
-                    {
-                      "--shop-pay-button-height": "54px",
-                    } as React.CSSProperties
-                  }
-                >
+                <div className="sp-button mt-8 flex w-full flex-col gap-3 md:mt-0 lg:mt-8">
                   <div
                     className={clsx(
                       "grid grid-cols-[122px_minmax(0,1fr)] items-center gap-3 md:flex",
@@ -463,7 +458,6 @@ const ProductInformation = forwardRef<
                         !wishlistOnImage &&
                         !wishlistBelowCart &&
                         "max-md:grid-cols-[minmax(0,1fr)_auto]",
-                      wishlistBelowCart && "md:flex-wrap",
                     )}
                   >
                     <Quantity
@@ -494,7 +488,7 @@ const ProductInformation = forwardRef<
                         },
                       ]}
                       data-test="add-to-cart"
-                      className="min-h-[54px] w-full whitespace-normal rounded-[var(--Radius-border-radius-sm,8px)] bg-[var(--Primary-Background,#4D4946)] px-6 py-5 uppercase [overflow-wrap:anywhere] max-md:px-4"
+                      className={`min-h-[54px] w-full whitespace-normal rounded-[var(--Radius-border-radius-sm,8px)] px-6 py-5 uppercase [overflow-wrap:anywhere] max-md:px-4 ${PRIMARY_ACTION_DESKTOP_HOVER}`}
                       onClick={() => {
                         if (
                           selectedSellingPlanId &&
@@ -518,28 +512,23 @@ const ProductInformation = forwardRef<
                     >
                       {atcButtonText}
                     </AddToCartButton>
-                    {showWishlist && !wishlistOnImage && (
-                      <div className={formClassName}>
-                        <ProductWishlistButton
-                          productId={product.id}
-                          variantId={selectedVariant?.id}
-                          productTitle={title}
-                        />
+                    {formWishlist && !wishlistBelowCart && (
+                      <div className="col-start-2 row-start-1 empty:hidden">
+                        {formWishlist}
                       </div>
                     )}
                   </div>
                   {canPurchase && (
                     <ShopPayButton
-                      width="100%"
                       variantIdsAndQuantities={[
                         {
                           id: selectedVariant?.id,
                           quantity,
                         },
                       ]}
-                      storeDomain={storeDomain}
                     />
                   )}
+                  {wishlistBelowCart && formWishlist}
                   {selectedVariant?.availableForSale && (
                     <div className="!mt-8 flex items-center gap-2.5 text-body-subtle text-sm">
                       <PackageIcon

@@ -12,7 +12,7 @@ import {
   useOutletContext,
 } from "react-router";
 import invariant from "tiny-invariant";
-import { Button } from "~/components/button";
+import { Button, PRIMARY_ACTION_DESKTOP_HOVER } from "~/components/button";
 import Link from "~/components/link";
 import type { CustomerUpdateMutation } from "~/graphql/customer-types";
 import {
@@ -170,7 +170,12 @@ export default function AccountDetailsEdit() {
           <Link to="/account" className="underline-offset-4 hover:underline">
             {t("account.cancel")}
           </Link>
-          <Button type="submit" variant="primary" disabled={state !== "idle"}>
+          <Button
+            type="submit"
+            variant="primary"
+            className={PRIMARY_ACTION_DESKTOP_HOVER}
+            disabled={state !== "idle"}
+          >
             {state !== "idle" ? t("account.saving") : t("account.save")}
           </Button>
         </div>

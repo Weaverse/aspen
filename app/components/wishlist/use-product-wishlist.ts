@@ -11,7 +11,7 @@ export function useProductWishlist(
   const appearance = root?.themivoAppearance;
   const { pcardEnableWishlist = true, pcardWishlistAppearance = "aspen" } =
     useThemeSettings();
-  const useAspenImageAppearance =
+  const useAspenAppearance =
     pcardWishlistAppearance !== "themivo" && !root?.themivoScriptShop;
   const showWishlist =
     appearance?.productEnabled ??
@@ -27,15 +27,12 @@ export function useProductWishlist(
     showWishlist,
     wishlistOnImage,
     wishlistBelowCart,
-    useAspenImageAppearance,
+    useAspenAppearance,
     imagePosition:
       WISHLIST_POSITION_CLASSES[
-        useAspenImageAppearance
+        useAspenAppearance
           ? "top-right"
           : (appearance?.productPosition ?? "top-right")
       ],
-    formClassName: wishlistBelowCart
-      ? "col-span-full md:basis-full empty:hidden"
-      : "col-start-2 row-start-1 empty:hidden",
   };
 }

@@ -144,10 +144,10 @@ function AccountPopupContent({
         ];
   return (
     <Dialog.Portal>
-      <Dialog.Overlay className="fixed inset-0 z-50 bg-black/50" />
+      <Dialog.Overlay className="fixed inset-0 z-(--z-storefront-dialog-priority) bg-black/50" />
       <Dialog.Content
         aria-describedby={undefined}
-        className="fixed top-1/2 left-1/2 z-50 max-h-[calc(100dvh-32px)] w-[436px] max-w-[calc(100vw-32px)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto bg-white p-6 text-[#343231]"
+        className="fixed top-1/2 left-1/2 z-(--z-storefront-dialog-priority) max-h-[calc(100dvh-32px)] w-[436px] max-w-[calc(100vw-32px)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto bg-white p-6 text-[#343231]"
       >
         <Dialog.Title className="mb-6 pr-7 font-heading text-[26px] font-normal uppercase leading-[1.1] tracking-[-0.52px]">
           {t(

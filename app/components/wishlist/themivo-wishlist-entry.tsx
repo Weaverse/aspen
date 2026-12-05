@@ -1,5 +1,7 @@
+import { useThemeSettings } from "@weaverse/hydrogen/react-router";
 import { createElement } from "react";
 import { useLocation, useRouteLoaderData } from "react-router";
+import { variants } from "~/components/button";
 import { NavbarCount } from "~/components/layout/navbar-count";
 import Link from "~/components/link";
 import { useThemivoTranslation } from "~/hooks/use-themivo-translation";
@@ -16,11 +18,20 @@ export function ThemivoWishlistEntry({
   floating?: boolean;
 }) {
   const t = useThemivoTranslation();
+  const {
+    pcardWishlistAppearance = "aspen",
+    pcardAspenShowWishlistCount = true,
+    pcardThemivoShowWishlistCount = true,
+    pcardShowWishlistInNavbar = true,
+  } = useThemeSettings();
   const root = useRouteLoaderData<RootLoader>("root");
   const { key } = useLocation();
   const { count, error, themivo } = useWishlist();
   const appearance = root?.themivoAppearance;
   const position = appearance?.launcherPosition;
+  if (!floating && !pcardShowWishlistInNavbar) {
+    return null;
+  }
   if (root?.themivoScriptShop) {
     return floating ? null : createElement("wl-count");
   }
@@ -29,7 +40,12 @@ export function ThemivoWishlistEntry({
   }
 
   const mode = root?.themivoAppearance?.wishlistMode ?? "page";
-  const showCount = !floating && appearance?.showHeaderCount !== false;
+  const useThemivoHeader = pcardWishlistAppearance === "themivo";
+  const showCount =
+    !floating &&
+    (useThemivoHeader
+      ? pcardThemivoShowWishlistCount
+      : pcardAspenShowWishlistCount);
   const label = showCount
     ? t(
         count === 1 ? "wishlist.openOne" : "wishlist.open",
@@ -41,14 +57,22 @@ export function ThemivoWishlistEntry({
     "flex items-center justify-center",
     floating && position
       ? [
-          "fixed z-40 size-12 rounded-full border border-line-subtle bg-background shadow-md",
+          variants({ variant: "secondary" }),
+          "fixed z-(--z-floating-launcher) size-12 rounded-full p-0 shadow-md",
+          "max-desktop:hover:bg-(--btn-secondary-bg) max-desktop:hover:text-(--btn-secondary-text) motion-reduce:transition-none",
           WISHLIST_POSITION_CLASSES[position],
+          position.startsWith("top-") &&
+            "top-[calc(var(--height-nav)+var(--topbar-height,var(--initial-topbar-height,0px))+var(--spacing)*4)]",
         ]
-      : "relative h-5 gap-0",
+      : "relative size-5 shrink-0",
   );
   const icon = (
     <>
-      <WishlistIcon className="size-5 shrink-0" fallback="bookmark" />
+      <WishlistIcon
+        className="size-5 shrink-0"
+        fallback={floating ? "bookmark" : "heart"}
+        useThemivoAppearance={floating || useThemivoHeader}
+      />
       {showCount && <NavbarCount count={count} />}
     </>
   );
@@ -70,9 +94,7 @@ export function ThemivoWishlistEntry({
         </ThemivoWishlistDialog>
       )}
       {!floating && (
-        <span role="status" className="sr-only">
-          {error ? t(error) : ""}
-        </span>
+        <output className="sr-only">{error ? t(error) : ""}</output>
       )}
     </>
   );

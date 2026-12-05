@@ -34,7 +34,7 @@ export function AnimatedDrawer({
           <>
             <Dialog.Overlay forceMount>
               <motion.div
-                className="fixed inset-0 z-10 bg-black/50 backdrop-blur-xs"
+                className="fixed inset-0 z-(--z-storefront-dialog) bg-black/50 backdrop-blur-xs"
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
@@ -44,7 +44,7 @@ export function AnimatedDrawer({
               forceMount
               onCloseAutoFocus={onCloseAutoFocus}
               className={clsx(
-                "fixed z-10",
+                "fixed z-(--z-storefront-dialog)",
                 filter || flush
                   ? "inset-y-0 right-0 h-dvh"
                   : "inset-y-3 right-5 max-h-[calc(100vh-36px)]",

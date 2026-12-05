@@ -1,3 +1,4 @@
+import { PRIMARY_ACTION_DESKTOP_HOVER } from "~/components/button";
 import * as Dialog from "@radix-ui/react-dialog";
 import { useTranslation } from "@weaverse/hydrogen/react-router";
 import clsx from "clsx";
@@ -12,7 +13,7 @@ import { CartBestSellers } from "./cart-best-sellers";
 import { CartCodeForm } from "./cart-code-form";
 import { CartLineItem, PriceLoadingSpinner } from "./cart-line-item";
 import { CartPageNote } from "./cart-page-note";
-import { CartSavedForLater } from "./cart-saved-for-later";
+import { useSavedCartTransferPending } from "./cart-saved-for-later";
 import {
   AppliedCartCodes,
   CartCheckoutActions,
@@ -198,6 +199,11 @@ export function CartDetails({
   } = useTranslatedThemeSettings();
 
   const { note, discountCodes, appliedGiftCards, isOptimistic } = cart;
+  const isTransferringCartItem = useSavedCartTransferPending((form) => {
+    const intent = form.get("intent");
+    return intent === "save" || intent === "restore";
+  });
+  const checkoutPending = isOptimistic || isTransferringCartItem;
   const drawerDiscountTotal = getCartDiscountTotal(cart.lines.nodes);
   const subtotalBeforeDiscounts =
     Number.parseFloat(cart.cost?.subtotalAmount?.amount || "0") +
@@ -250,7 +256,6 @@ export function CartDetails({
               lines={cart.lines.nodes}
               layout={layout}
             />
-            <CartSavedForLater layout="drawer" />
           </div>
           <CartSummary layout={layout} className="mt-auto">
             <AppliedCartCodes
@@ -302,7 +307,7 @@ export function CartDetails({
             <CartCheckoutActions
               checkoutUrl={cart.checkoutUrl}
               layout={layout}
-              pending={isOptimistic}
+              pending={checkoutPending}
             />
           </CartSummary>
         </div>
@@ -343,7 +348,7 @@ export function CartDetails({
             <CartCheckoutActions
               checkoutUrl={cart.checkoutUrl}
               layout={layout}
-              pending={isOptimistic}
+              pending={checkoutPending}
             />
           </div>
         </CartSummary>
@@ -431,6 +436,7 @@ export function CartEmpty({
             variant="primary"
             className={clsx(
               "uppercase",
+              PRIMARY_ACTION_DESKTOP_HOVER,
               layout === "drawer" ? "w-full" : "min-w-48",
             )}
             onClick={onClose}
@@ -439,7 +445,6 @@ export function CartEmpty({
           </Link>
         )}
       </div>
-      {layout === "drawer" && !hidden && <CartSavedForLater layout="drawer" />}
       {enableCartBestSellers && layout === "drawer" && (
         <div className="grid gap-4">
           <CartBestSellers

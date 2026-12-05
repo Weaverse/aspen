@@ -16,7 +16,7 @@ export const QUICK_SHOP_MOBILE_SURFACE_CLASS =
   "h-full w-full overflow-hidden rounded-(--radius-md) bg-background";
 
 export const QUICK_SHOP_OVERLAY_CLASS =
-  "fixed inset-0 z-10 bg-black/50 backdrop-blur-xs";
+  "fixed inset-0 z-(--z-storefront-dialog) bg-black/50 backdrop-blur-xs";
 
 export function useQuickShopMobile() {
   const [mobile, setMobile] = useState(false);

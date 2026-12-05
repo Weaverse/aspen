@@ -7,9 +7,17 @@ import clsx from "clsx";
 import type { CSSProperties } from "react";
 import { forwardRef } from "react";
 import { useFetcher } from "react-router";
-import { Button } from "~/components/button";
+import { Button, PRIMARY_ACTION_DESKTOP_HOVER } from "~/components/button";
 import { useTranslatedText } from "~/hooks/use-translated-text";
 import { cn } from "~/utils/cn";
+import { ASPEN_2026_DESIGN_TOKENS } from "~/weaverse/design-presets";
+
+export const newsletterButtonColors = {
+  buttonBackgroundColor: ASPEN_2026_DESIGN_TOKENS.buttonPrimaryBg,
+  buttonTextColor: ASPEN_2026_DESIGN_TOKENS.buttonPrimaryColor,
+  buttonHoverBackgroundColor: ASPEN_2026_DESIGN_TOKENS.buttonSecondaryBgHover,
+  buttonHoverTextColor: ASPEN_2026_DESIGN_TOKENS.colorText,
+};
 
 // Newsletter signups go to Klaviyo; see docs/integrations.md.
 type KlaviyoApiPayload = { ok: boolean; error?: string };
@@ -48,10 +56,10 @@ const NewsletterForm = forwardRef<HTMLDivElement, NewsletterFormProps>(
       inputTextColor = "#343231",
       inputBorderColor = "#9D9D9D",
       placeholderColor = "#979797",
-      buttonBackgroundColor = "#4D4946",
-      buttonTextColor = "#F1EEEA",
-      buttonHoverBackgroundColor = "#FFFFFF",
-      buttonHoverTextColor = "#000000",
+      buttonBackgroundColor = newsletterButtonColors.buttonBackgroundColor,
+      buttonTextColor = newsletterButtonColors.buttonTextColor,
+      buttonHoverBackgroundColor = newsletterButtonColors.buttonHoverBackgroundColor,
+      buttonHoverTextColor = newsletterButtonColors.buttonHoverTextColor,
       borderRadius = 8,
       buttonWidth = 83,
       className,
@@ -74,6 +82,17 @@ const NewsletterForm = forwardRef<HTMLDivElement, NewsletterFormProps>(
     const { state, Form } = fetcher;
     const data = fetcher.data as KlaviyoApiPayload | undefined;
     const { ok, error } = data || {};
+    const hoverBackground = buttonHoverBackgroundColor?.toUpperCase();
+    const hoverText = buttonHoverTextColor?.toUpperCase();
+    // Existing sections may still store the original default white/black hover.
+    const useCheckoutColors =
+      buttonBackgroundColor?.toUpperCase() ===
+        newsletterButtonColors.buttonBackgroundColor &&
+      buttonTextColor?.toUpperCase() ===
+        newsletterButtonColors.buttonTextColor &&
+      ((hoverBackground === newsletterButtonColors.buttonHoverBackgroundColor &&
+        hoverText === newsletterButtonColors.buttonHoverTextColor) ||
+        (hoverBackground === "#FFFFFF" && hoverText === "#000000"));
 
     return (
       <div
@@ -109,13 +128,18 @@ const NewsletterForm = forwardRef<HTMLDivElement, NewsletterFormProps>(
           />
           <Button
             type="submit"
-            variant="custom"
+            variant={useCheckoutColors ? "primary" : "custom"}
             animate={false}
             backgroundColor={buttonBackgroundColor}
             backgroundColorHover={buttonHoverBackgroundColor}
             borderColor={buttonBackgroundColor}
             borderColorHover={buttonHoverBackgroundColor}
-            className="h-[54px] shrink-0 p-0 font-body text-sm leading-none"
+            className={cn(
+              "h-[54px] shrink-0 p-0 font-body text-sm leading-none",
+              useCheckoutColors
+                ? PRIMARY_ACTION_DESKTOP_HOVER
+                : "max-desktop:hover:border-(--btn-border) max-desktop:hover:bg-(--btn-bg) max-desktop:hover:text-(--btn-text)",
+            )}
             loading={state === "submitting"}
             style={{ borderRadius, width: buttonWidth }}
             textColor={buttonTextColor}
@@ -254,25 +278,25 @@ export const schema = createSchema({
           type: "color",
           name: "buttonBackgroundColor",
           label: "Button background",
-          defaultValue: "#4D4946",
+          defaultValue: newsletterButtonColors.buttonBackgroundColor,
         },
         {
           type: "color",
           name: "buttonTextColor",
           label: "Button text",
-          defaultValue: "#F1EEEA",
+          defaultValue: newsletterButtonColors.buttonTextColor,
         },
         {
           type: "color",
           name: "buttonHoverBackgroundColor",
           label: "Button background on hover",
-          defaultValue: "#FFFFFF",
+          defaultValue: newsletterButtonColors.buttonHoverBackgroundColor,
         },
         {
           type: "color",
           name: "buttonHoverTextColor",
           label: "Button text on hover",
-          defaultValue: "#000000",
+          defaultValue: newsletterButtonColors.buttonHoverTextColor,
         },
       ],
     },

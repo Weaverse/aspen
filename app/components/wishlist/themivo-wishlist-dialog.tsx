@@ -2,10 +2,11 @@ import { XIcon } from "@phosphor-icons/react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { AnimatePresence } from "framer-motion";
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { useFetcher } from "react-router";
+import { useFetcher, useRouteLoaderData } from "react-router";
 import { AnimatedDrawer } from "~/components/animate-drawer";
 import { useCartStore } from "~/components/cart/store";
 import { DrawerPanel } from "~/components/layout/drawer-panel";
+import Link from "~/components/link";
 import { QuickShopFade } from "~/components/product/quick-shop-fade";
 import {
   QUICK_SHOP_OVERLAY_CLASS,
@@ -16,6 +17,7 @@ import { usePrefixPathWithLocale } from "~/hooks/use-prefix-path-with-locale";
 import { useQuickViewScrollbar } from "~/hooks/use-quick-view-scrollbar";
 import { useThemivoTranslation } from "~/hooks/use-themivo-translation";
 import type { loader } from "~/routes/($locale).wishlist";
+import type { RootLoader } from "~/root";
 import { cn } from "~/utils/cn";
 import { ThemivoWishlist } from "./themivo-wishlist";
 import {
@@ -134,7 +136,7 @@ function WishlistPopup({
               aria-describedby={undefined}
               data-wishlist-mode="popup"
               className={cn(
-                "fixed z-10",
+                "fixed z-(--z-storefront-dialog)",
                 mobile
                   ? WISHLIST_POPUP_MOBILE_FRAME_CLASS
                   : WISHLIST_POPUP_DESKTOP_FRAME_CLASS,
@@ -189,6 +191,7 @@ function WishlistDialogContent({
 }) {
   const t = useThemivoTranslation();
   const path = usePrefixPathWithLocale("/wishlist");
+  const appearance = useRouteLoaderData<RootLoader>("root")?.themivoAppearance;
   const { data, load, state } = useFetcher<typeof loader>();
   useEffect(() => {
     load(path);
@@ -202,6 +205,16 @@ function WishlistDialogContent({
       )}
       aria-busy={state !== "idle"}
     >
+      {appearance?.saveForLater && (
+        <Dialog.Close asChild>
+          <Link
+            to={`${path}?view=saved`}
+            className="mb-4 inline-block underline"
+          >
+            {t("wishlist.viewSavedItems")}
+          </Link>
+        </Dialog.Close>
+      )}
       {data ? (
         <ThemivoWishlist
           wishlist={data}
@@ -210,9 +223,9 @@ function WishlistDialogContent({
           presentation={drawer ? "drawer" : "popup"}
         />
       ) : (
-        <p role="status">
+        <output>
           {t("wishlist.dialogLoading", undefined, "system.loading")}
-        </p>
+        </output>
       )}
     </div>
   );

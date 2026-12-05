@@ -9,7 +9,10 @@ import type { CartApiQueryFragment } from "~/graphql/storefront-types";
 import { calculateAspectRatio } from "~/utils/image";
 import { toggleCartDrawer } from "../layout/cart-drawer";
 import { CartLineQuantityAdjust } from "./cart-line-qty-adjust";
-import { SaveCartLineForLater } from "./cart-saved-for-later";
+import {
+  SaveCartLineForLater,
+  useSavedCartTransferPending,
+} from "./cart-saved-for-later";
 import type { CartLayout, CartLine } from "./cart-types";
 import {
   DRAWER_LINE_BODY_CLASS,
@@ -33,6 +36,9 @@ export function CartLineItem({
   discountCodes: CartApiQueryFragment["discountCodes"];
 }) {
   const { t } = useTranslation();
+  const isSaving = useSavedCartTransferPending(
+    (form) => form.get("intent") === "save" && form.get("lineId") === line?.id,
+  );
 
   if (!line?.id) {
     return null;
@@ -123,11 +129,19 @@ export function CartLineItem({
                   productTitle={product?.title || title}
                   className="h-4 w-4"
                   layout={layout}
+                  disabled={isSaving}
                 />
               </div>
 
-              {/* Variant Information */}
-              <CartLineOptions selectedOptions={selectedOptions} showSize />
+              <div className="flex items-start gap-2">
+                <div className="min-w-0 flex-1 wrap-anywhere">
+                  <CartLineOptions selectedOptions={selectedOptions} showSize />
+                </div>
+                <SaveCartLineForLater
+                  line={line}
+                  className="min-w-0 flex-1 items-end text-right"
+                />
+              </div>
             </div>
 
             <div className="flex flex-col items-start gap-4">
@@ -138,11 +152,9 @@ export function CartLineItem({
               />
               <SubscriptionLineItem line={line as any} />
 
-              <SaveCartLineForLater line={line} />
-
               {/* Quantity and Pricing */}
               <div className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-1">
-                <CartLineQuantityAdjust line={line} />
+                <CartLineQuantityAdjust line={line} disabled={isSaving} />
                 <div className="justify-self-end text-right font-semibold max-lg:text-sm max-lg:leading-(--body-base-line-height) max-lg:tracking-[0.02em]">
                   <CartLinePrice
                     line={line}
@@ -158,8 +170,7 @@ export function CartLineItem({
         ) : (
           // Drawer Layout - Original Design
           <>
-            {/* Figma 512:13491 — title + variant, subscription pill, then the
-                quantity/price row. REMOVE is pinned to the bottom of the row. */}
+            {/* Keep the cart actions below the quantity and price. */}
             <div className="flex min-h-0 flex-1 flex-col items-start gap-2 max-md:flex-none">
               <div className="flex w-full flex-col gap-1">
                 {product?.handle ? (
@@ -186,7 +197,7 @@ export function CartLineItem({
             </div>
             <div className="flex flex-col items-start gap-4 max-md:mt-auto max-md:gap-2">
               <div className="flex w-full flex-wrap items-center gap-2 max-md:h-7.5 max-md:flex-nowrap">
-                <CartLineQuantityAdjust line={line} />
+                <CartLineQuantityAdjust line={line} disabled={isSaving} />
                 <CartLinePrice
                   line={line}
                   amountType="total"
@@ -195,12 +206,19 @@ export function CartLineItem({
                   isLoading={isOptimistic}
                 />
               </div>
-              <ItemRemoveButton
-                lineId={id}
-                productTitle={product?.title || title}
-                className="shrink-0 self-start"
-                layout={layout}
-              />
+              <div className="flex w-full items-baseline justify-between gap-2">
+                <ItemRemoveButton
+                  lineId={id}
+                  productTitle={product?.title || title}
+                  className="shrink-0"
+                  layout={layout}
+                  disabled={isSaving}
+                />
+                <SaveCartLineForLater
+                  line={line}
+                  className="min-w-0 items-end text-right"
+                />
+              </div>
             </div>
           </>
         )}
@@ -298,11 +316,13 @@ export function ItemRemoveButton({
   productTitle,
   className,
   layout,
+  disabled,
 }: {
   lineId: CartLine["id"];
   productTitle: string;
   className?: string;
   layout: CartLayout;
+  disabled?: boolean;
 }) {
   const { t } = useTranslation();
   const isPending = useCartStore((state) =>
@@ -311,9 +331,12 @@ export function ItemRemoveButton({
 
   return (
     <button
-      className={clsx("flex items-center justify-center", className)}
+      className={clsx(
+        "flex items-center justify-center disabled:cursor-not-allowed disabled:text-(--color-text-light)",
+        className,
+      )}
       type="button"
-      disabled={isPending || lineId.startsWith("optimistic-")}
+      disabled={disabled || isPending || lineId.startsWith("optimistic-")}
       aria-label={t("cart.removeItem", { product: productTitle })}
       onClick={() => useCartStore.getState().stageLineRemoval(lineId)}
     >
