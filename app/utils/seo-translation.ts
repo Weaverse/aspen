@@ -2,7 +2,7 @@ import type { MetaDescriptor } from "react-router";
 import { getSeoMeta, type SeoConfig } from "~/utils/seo-meta";
 import enUS from "../locales/en-us.json";
 
-type Match = { data?: unknown };
+type Match = { id?: string; data?: unknown };
 
 export function getMetaTranslator(matches: Match[]) {
   const root = matches.find(
@@ -61,7 +61,13 @@ export function localizedSeoMeta(matches: Match[], ...configs: SeoConfig[]) {
     }
     return value;
   };
-  return getSeoMeta(...configs.map((config) => resolve(config) as SeoConfig));
+  const root = matches.find(({ id }) => id === "root")?.data as
+    | { seo?: SeoConfig }
+    | undefined;
+  return getSeoMeta(
+    { siteName: root?.seo?.siteName },
+    ...configs.map((config) => resolve(config) as SeoConfig),
+  );
 }
 
 export function localizedSeoMetaFromMatches(matches: Match[]) {
@@ -82,13 +88,36 @@ function isCanonical(descriptor: MetaDescriptor) {
   );
 }
 
-/** Keep the market-aware root canonical when Weaverse also provides one. */
+function metadataKey(descriptor: MetaDescriptor) {
+  if ("title" in descriptor) {
+    return "title";
+  }
+  if ("property" in descriptor && typeof descriptor.property === "string") {
+    return descriptor.property.toLowerCase();
+  }
+  if ("name" in descriptor && typeof descriptor.name === "string") {
+    return descriptor.name.toLowerCase();
+  }
+}
+
+/** Use Studio's page metadata alongside the storefront's localized canonical. */
 export function withWeaverseSeo(
   routeSeo: MetaDescriptor[],
   weaverseSeo: MetaDescriptor[],
 ) {
-  if (!routeSeo.some(isCanonical)) {
-    return [...routeSeo, ...weaverseSeo];
-  }
-  return [...routeSeo, ...weaverseSeo.filter((tag) => !isCanonical(tag))];
+  const hasRouteCanonical = routeSeo.some(isCanonical);
+  const studioKeys = new Set(weaverseSeo.map(metadataKey));
+  const studioHasImage = studioKeys.has("og:image");
+
+  return [
+    ...routeSeo.filter((tag) => {
+      const key = metadataKey(tag);
+      return (
+        !key ||
+        (!studioKeys.has(key) &&
+          !(studioHasImage && key.startsWith("og:image:")))
+      );
+    }),
+    ...weaverseSeo.filter((tag) => !hasRouteCanonical || !isCanonical(tag)),
+  ];
 }

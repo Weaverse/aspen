@@ -19,6 +19,8 @@ export const PRODUCT_QUERY =
       id
       url
       altText
+      width
+      height
     }
     priceRange {
       minVariantPrice {

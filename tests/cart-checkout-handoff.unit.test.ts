@@ -18,8 +18,18 @@ const env = {
   PUBLIC_CUSTOMER_ACCOUNT_API_CLIENT_ID: "checkout-test",
   PUBLIC_STORE_DOMAIN: "store.example",
 } as Env;
+
+function checkoutStorefront(request: Request) {
+  return createRequestStorefront({
+    request,
+    env,
+    cache: new InMemoryCache(),
+    waitUntil: () => undefined,
+  });
+}
+
 for (const token of ["signed-in-token", null, undefined]) {
-  test(`gateway preserves checkout handoff; token=${String(token)}`, async () => {
+  test(`gateway preserves checkout handoff; token=${String(token)}`, async (t) => {
     const request = new Request("https://store.example/fr-fr/cart", {
       headers: { Cookie: "cart=test?key=secret" },
     });
@@ -27,9 +37,11 @@ for (const token of ["signed-in-token", null, undefined]) {
       id: "gid://shopify/Cart/test",
       checkoutUrl: "https://checkout.example/cart?key=secret&locale=fr",
     };
-    const storefront = {
-      graphql: async () => ({ data: { cart: original } }),
-    } as unknown as Parameters<typeof createAspenCart>[0]["storefront"];
+    const storefront = checkoutStorefront(request);
+    t.mock.method(storefront, "graphql", async () => ({
+      data: { cart: original },
+      headers: new Headers(),
+    }));
     let reads = 0;
     const cart = createAspenCart({
       request,
@@ -60,12 +72,7 @@ for (const loggedIn of [true, false]) {
     const session = await AppSession.init(request, [
       "checkout-regression-secret",
     ]);
-    const storefront = createRequestStorefront({
-      request,
-      env,
-      cache: new InMemoryCache(),
-      waitUntil: () => undefined,
-    });
+    const storefront = checkoutStorefront(request);
     t.mock.method(storefront, "graphql", async () => ({
       data: {
         cart: {
@@ -144,8 +151,7 @@ function mutationFixture(
   const request = new Request("https://store.example/fr-fr/cart", {
     headers: { Cookie: "cart=test?key=secret" },
   });
-  const storefront = {
-    i18n: { country: "FR", language: "FR" },
+  const storefront = Object.assign(checkoutStorefront(request), {
     graphql: async () => ({
       data: {
         cart: original,
@@ -161,7 +167,7 @@ function mutationFixture(
       },
       headers: new Headers(),
     }),
-  } as unknown as Parameters<typeof createAspenCart>[0]["storefront"];
+  });
   const gateway = createAspenCart({
     request,
     storefront,
