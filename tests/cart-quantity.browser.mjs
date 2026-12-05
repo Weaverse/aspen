@@ -46,7 +46,7 @@ const bundle = await build({
         builder.onResolve(
           {
             filter:
-              /^~\/components\/(money|shopify-image)$|^@shopify\/hydrogen$|^@weaverse\/hydrogen(?:\/react-router)?$|^~\/components\/(image|link)$|^~\/utils\/image$|^\.\/store$|^\.\.\/layout\/cart-drawer$/,
+              /^~\/components\/(money|shopify-image)$|^@shopify\/hydrogen$|^@weaverse\/hydrogen(?:\/react-router)?$|^~\/components\/(image|link)$|^~\/utils\/image$|^\.\/(store|cart-saved-for-later)$|^\.\.\/layout\/cart-drawer$/,
           },
           ({ path }) => ({ path, namespace: "fixture" }),
         );
@@ -58,6 +58,8 @@ const bundle = await build({
           export const Money=({data,as:Tag="span",className})=><Tag className={className}>{data.amount}</Tag>;
           export const Image=({className})=><div className={className}><img alt="Product fixture" style={{width:"100%",height:"100%",objectFit:"cover"}} src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Crect width='140' height='140' fill='gray'/%3E%3C/svg%3E"/></div>;
           export const Link=({children,...props})=><a {...props}>{children}</a>;
+          export const SaveCartLineForLater=()=>null;
+          export const useSavedCartTransferPending=()=>false;
           export const SubscriptionLineItem=()=>null;
           export const calculateAspectRatio=()=>"1/1";
           export const toggleCartDrawer=()=>{};

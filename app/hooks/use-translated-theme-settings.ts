@@ -39,10 +39,14 @@ export function useTranslatedThemeSettings() {
     for (const [field, key] of Object.entries(textKeys)) {
       const value = settings[field];
       if (typeof value === "string") {
-        translated[field] = translateThemeText(t, value, key, {
-          merchantOverrides,
-          designOverrides,
-        });
+        translated[field] =
+          field === "addToCartText" &&
+          value.trim().toLowerCase() === "add to cart"
+            ? t(key)
+            : translateThemeText(t, value, key, {
+                merchantOverrides,
+                designOverrides,
+              });
       }
     }
     return translated;

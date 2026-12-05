@@ -20,12 +20,14 @@ const bundle = await build({
       import {createMemoryRouter, RouterProvider} from "react-router";
       import * as Dialog from "@radix-ui/react-dialog";
       import {Header} from "./app/components/layout/header";
+      import {WishlistProvider} from "./app/components/wishlist/wishlist-provider";
       import {QuickShop, QuickShopTrigger} from "./app/components/product/quick-shop";
       import TestimonialHotspotsItem from "./app/sections/testimonials/item";
       import {useCartStore} from "./app/components/cart/store";
       const variant = {id:"gid://shopify/ProductVariant/1",availableForSale:true,selectedOptions:[],price:{amount:"100",currencyCode:"USD"},image:null};
       const product = {handle:"fixture",title:"Fixture",options:[],media:{nodes:[]},selectedOrFirstAvailableVariant:variant,adjacentVariants:[],variants:{nodes:[variant]}};
-      window.settings = {headerWidth:"full",designSystemPreset:"aspen",addToCartText:"Add to Cart"};
+      window.settings = {headerWidth:"full",designSystemPreset:"aspen",addToCartText:"Add to Bag"};
+      const initialWishlist = {authenticated:false,productIds:[]};
       window.cartStore = useCartStore;
       window.requests = [];
       function QuickAddFixture(){
@@ -37,7 +39,7 @@ const bundle = await build({
       }
       window.start = () => {
         const router = createMemoryRouter([
-          {id:"root",path:"/",loader:()=>({isLoggedIn:false}),element:<><Header/><main id="content" style={{height:2000}}><QuickAddFixture/></main></>},
+          {id:"root",path:"/",loader:()=>({isLoggedIn:false}),element:<WishlistProvider initialWishlist={initialWishlist}><Header/><main id="content" style={{height:2000}}><QuickAddFixture/></main></WishlistProvider>},
           {path:"/api/product",loader:()=>window.deferProduct ? new Promise(resolve=>{window.finishProduct=(success=true)=>resolve(success ? {product,storeDomain:"fixture.myshopify.com"} : null);}) : ({product,storeDomain:"fixture.myshopify.com"})},
           {path:"/cart",action:async({request})=>{window.requests.push(await request.text());return new Promise(resolve=>{window.finishCart=resolve;});}}
         ]);
@@ -174,7 +176,7 @@ test("Quick View closes outside its visible panel but keeps inside clicks open",
     await page.evaluate(() => window.finishProduct());
     await trigger.click();
     await expect(
-      page.getByRole("button", { name: "Add to Cart", exact: true }),
+      page.getByRole("button", { name: "Add to Bag", exact: true }),
     ).toBeEnabled();
     await panel.click({ position: { x: 10, y: 10 } });
     await expect(dialog).toBeVisible();
@@ -255,7 +257,7 @@ test("Quick View does not flash intermediate errors or rebound opacity during op
     );
     await page.evaluate(() => window.finishProduct());
     await expect(
-      page.getByRole("button", { name: "Add to Cart", exact: true }),
+      page.getByRole("button", { name: "Add to Bag", exact: true }),
     ).toBeEnabled();
     const closed = await trace(() =>
       page
@@ -696,7 +698,7 @@ test("Testimonials Quick View shares the standard responsive frame, fade, and fo
       assert.ok(bounds.height <= Math.min(783, height - 72));
       assert.equal(bounds.y, (height - bounds.height) / 2);
     }
-    const add = page.getByRole("button", { name: "Add to Cart", exact: true });
+    const add = page.getByRole("button", { name: "Add to Bag", exact: true });
     await expect(add).toBeEnabled();
     await add.focus();
     const viewport = dialog.locator("[data-radix-scroll-area-viewport]");
@@ -738,7 +740,7 @@ test("Quick View reduced motion and mobile content scrolling retain dismissal an
     const panel = dialog.locator(":scope > div");
     await expect(panel).toHaveCSS("opacity", "1");
     await expect(panel).toHaveCSS("transform", "none");
-    const add = page.getByRole("button", { name: "Add to Cart", exact: true });
+    const add = page.getByRole("button", { name: "Add to Bag", exact: true });
     await expect(add).toBeEnabled();
     await add.focus();
     if (width < 768) {
@@ -765,7 +767,7 @@ test("Testimonials' direct QuickShop caller retains automatic Cart opening", asy
     await page
       .getByRole("button", { name: "Testimonial Quick Add", exact: true })
       .click();
-    const add = page.getByRole("button", { name: "Add to Cart", exact: true });
+    const add = page.getByRole("button", { name: "Add to Bag", exact: true });
     await expect(add).toBeEnabled();
     await add.focus();
     await page.keyboard.press("Enter");
@@ -876,7 +878,7 @@ test("Quick Add stays mounted while pending, then exits before opening Cart", as
         .focus();
       await page.keyboard.press("Enter");
       const add = page.getByRole("button", {
-        name: "Add to Cart",
+        name: "Add to Bag",
         exact: true,
       });
       await expect(add).toBeEnabled();
@@ -938,7 +940,7 @@ test("A rejected Quick Add stays open, can retry, and normal dismissal restores 
   });
   await trigger.focus();
   await page.keyboard.press("Enter");
-  const add = page.getByRole("button", { name: "Add to Cart", exact: true });
+  const add = page.getByRole("button", { name: "Add to Bag", exact: true });
   await expect(add).toBeEnabled();
   await add.click();
   await expect.poll(() => page.evaluate(() => window.requests.length)).toBe(1);

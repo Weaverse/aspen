@@ -7,7 +7,7 @@ import {
 import clsx from "clsx";
 import type { CSSProperties } from "react";
 import { useState } from "react";
-import { Button } from "~/components/button";
+import { Button, PRIMARY_ACTION_DESKTOP_HOVER } from "~/components/button";
 import { Image } from "~/components/image";
 import { Link } from "~/components/link";
 import { AddToCartButton } from "~/components/product/add-to-cart-button";
@@ -256,7 +256,7 @@ export function ProductPopup({
                 onQuickAdd(selectedVariant?.selectedOptions ?? []);
               }}
               aria-label={t("product.selectOptions")}
-              className="h-[54px] w-[54px] shrink-0 p-0"
+              className={`h-[54px] w-[54px] shrink-0 p-0 ${PRIMARY_ACTION_DESKTOP_HOVER}`}
             >
               <ShoppingBagIcon size={20} />
             </Button>
@@ -275,7 +275,7 @@ export function ProductPopup({
                     ]
                   : []
               }
-              className="!h-[54px] !w-[54px] !p-0 flex shrink-0 items-center justify-center bg-(--btn-primary-bg) text-(--btn-primary-text) hover:bg-(--btn-primary-bg-hover)"
+              className={`!h-[54px] !w-[54px] !p-0 flex shrink-0 items-center justify-center ${PRIMARY_ACTION_DESKTOP_HOVER}`}
             >
               <ShoppingBagIcon size={20} />
             </AddToCartButton>

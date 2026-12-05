@@ -101,7 +101,7 @@ const bundle = await build({
           } else if (path.includes("PopularSearch")) {
             contents = `import React from 'react';export const PopularSearch=({className})=><div className={className} style={{height:240}}>Popular searches</div>;`;
           } else {
-            contents = `import React from 'react';export const Logo=()=> <a href="/">Aspen</a>;export const DEFAULT_LOCALE={};export const stripLocalePrefix=p=>p;export const MobileMenu=()=>null;export const PredictiveSearchButtonMobile=()=>null;export const CartDrawer=()=>null;export const DesktopMenu=()=>null;export default ({to,children,...props})=><a href={to} {...props}>{children}</a>;`;
+            contents = `import React from 'react';export const Logo=()=> <a href="/">Aspen</a>;export const DEFAULT_LOCALE={};export const stripLocalePrefix=p=>p;export const MobileMenu=()=>null;export const PredictiveSearchButtonMobile=()=>null;export const CartDrawer=()=>null;export const DesktopMenu=()=>null;export const ThemivoWishlistEntry=()=>null;export default ({to,children,...props})=><a href={to} {...props}>{children}</a>;`;
           }
           return { contents, loader: "tsx", resolveDir: root };
         });
@@ -177,7 +177,21 @@ test("Scrolled Search retains sticky navigation and page geometry throughout scr
         );
         await expect(page.locator("body")).toHaveCSS("overflow", "hidden");
         expect(await measure()).toEqual(before);
+        const layers = await page.getByRole("dialog").evaluate((dialog) => ({
+          launcher: Number(
+            getComputedStyle(document.documentElement).getPropertyValue(
+              "--z-floating-launcher",
+            ),
+          ),
+          search: Number(getComputedStyle(dialog).zIndex),
+          header: Number(
+            getComputedStyle(document.querySelector("header")).zIndex,
+          ),
+        }));
+        expect(layers.launcher).toBeGreaterThan(0);
+        expect(layers.search).toBeGreaterThan(layers.launcher);
         if (width >= 1024) {
+          expect(layers.search).toBeLessThan(layers.header);
           const popup = await page.getByRole("dialog").boundingBox();
           expect(
             Math.abs(popup.y - (before.headerY + before.headerHeight)),

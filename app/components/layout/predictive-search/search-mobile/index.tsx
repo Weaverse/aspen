@@ -90,7 +90,7 @@ export function PredictiveSearchButtonMobile({ setIsSearchOpen }) {
             <>
               <Dialog.Overlay forceMount>
                 <motion.div
-                  className="fixed inset-0 z-10 bg-black/50 backdrop-blur-xs"
+                  className="fixed inset-0 z-(--z-storefront-dialog) bg-black/50 backdrop-blur-xs"
                   initial={{ opacity: 0 }}
                   animate={{ opacity: 1 }}
                   exit={{ opacity: 0 }}
@@ -99,7 +99,7 @@ export function PredictiveSearchButtonMobile({ setIsSearchOpen }) {
               <Dialog.Content
                 forceMount
                 onCloseAutoFocus={(event) => event.preventDefault()}
-                className="fixed inset-y-0 left-0 z-10"
+                className="fixed inset-y-0 left-0 z-(--z-storefront-dialog)"
                 aria-describedby={undefined}
               >
                 <motion.div

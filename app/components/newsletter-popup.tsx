@@ -7,7 +7,7 @@ import {
 } from "@weaverse/hydrogen/react-router";
 import { useEffect, useState } from "react";
 import { useFetcher, useLocation, useRouteLoaderData } from "react-router";
-import { Button } from "~/components/button";
+import { Button, PRIMARY_ACTION_DESKTOP_HOVER } from "~/components/button";
 import { Image } from "~/components/image";
 import { useTranslatedThemeSettings } from "~/hooks/use-translated-theme-settings";
 import { useWeaverseStudioCheck } from "~/hooks/use-weaverse-studio-check";
@@ -103,10 +103,10 @@ export function NewsletterPopup() {
   return (
     <Dialog.Root open={open} onOpenChange={setOpen}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 bg-gray-900/50 [--fade-in-duration:150ms] data-[state=open]:animate-fade-in" />
+        <Dialog.Overlay className="fixed inset-0 z-(--z-storefront-dialog-priority) bg-gray-900/50 [--fade-in-duration:150ms] data-[state=open]:animate-fade-in" />
         <Dialog.Content
           className={cn(
-            "fixed inset-0 z-50 flex p-4 backdrop-blur-xs",
+            "fixed inset-0 z-(--z-storefront-dialog-priority) flex p-4 backdrop-blur-xs",
             "data-[state=open]:animate-slide-up",
             newsletterPopupPosition === "center" &&
               "items-center justify-center",
@@ -203,7 +203,7 @@ export function NewsletterPopup() {
                   />
                   <Button
                     type="submit"
-                    className="w-full"
+                    className={`w-full ${PRIMARY_ACTION_DESKTOP_HOVER}`}
                     loading={fetcher.state === "submitting"}
                   >
                     {newsletterPopupButtonText}

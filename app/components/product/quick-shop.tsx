@@ -1,3 +1,4 @@
+import { PRIMARY_ACTION_DESKTOP_HOVER } from "~/components/button";
 import { PackageIcon, XIcon } from "@phosphor-icons/react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { useTranslation } from "@weaverse/hydrogen/react-router";
@@ -104,12 +105,12 @@ function QuickShopContent({
 }) {
   const { t } = useTranslation();
   const themeSettings = useTranslatedThemeSettings();
-  const { product, storeDomain } = data || {};
+  const { product } = data || {};
   const {
     showWishlist,
     wishlistOnImage,
     imagePosition,
-    useAspenImageAppearance,
+    useAspenAppearance,
     wishlistBelowCart,
   } = useProductWishlist(undefined, "image");
 
@@ -145,11 +146,20 @@ function QuickShopContent({
 
   const { title } = product;
   const atcText = !soldOut
-    ? addToCartText
+    ? addToCartText || t("themeSettings.addToCartText")
     : selectedVariant?.quantityAvailable === -1
       ? unavailableText
       : soldOutText;
   const isDesktop = layout === "desktop";
+  const formWishlist = showWishlist && !wishlistOnImage && (
+    <ProductWishlistButton
+      productId={product.id}
+      variantId={selectedVariant?.id}
+      productTitle={product.title}
+      compact={!wishlistBelowCart}
+      useAspenAppearance={wishlistBelowCart && useAspenAppearance}
+    />
+  );
 
   return (
     <div
@@ -159,11 +169,6 @@ function QuickShopContent({
           ? "grid grid-cols-2 items-start lg:grid-cols-[minmax(0,1.48fr)_minmax(0,1fr)]"
           : "flex flex-col",
       )}
-      style={
-        {
-          "--shop-pay-button-height": isDesktop ? "56px" : "54px",
-        } as React.CSSProperties
-      }
     >
       <div className="group/wishlist-host relative aspect-square w-full overflow-hidden rounded-xl bg-gray-100">
         <div className="[&_.swiper]:!h-full [&_.swiper-slide]:!h-full [&_.swiper-wrapper]:!h-full [&_img]:!h-full [&_img]:!w-full [&_img]:!rounded-xl [&_img]:!object-cover absolute inset-0">
@@ -195,11 +200,11 @@ function QuickShopContent({
             variantId={selectedVariant?.id}
             productTitle={product.title}
             onImage
-            useAspenAppearance={useAspenImageAppearance}
+            useAspenAppearance={useAspenAppearance}
             className={clsx(
               "absolute z-20",
               imagePosition,
-              useAspenImageAppearance && "max-md:right-9",
+              useAspenAppearance && "max-md:right-9",
             )}
           />
         )}
@@ -263,7 +268,7 @@ function QuickShopContent({
           )}
         </div>
 
-        <div className="space-y-3">
+        <div className="flex flex-col gap-3">
           <div className="flex flex-wrap gap-3">
             <Quantity
               value={quantity}
@@ -290,41 +295,25 @@ function QuickShopContent({
               ]}
               data-test="add-to-cart"
               variant="primary"
-              className="h-[54px] w-full rounded-lg uppercase"
+              className={`h-[54px] w-full rounded-lg uppercase ${PRIMARY_ACTION_DESKTOP_HOVER}`}
             >
               {atcText}
             </AddToCartButton>
-            {showWishlist && !wishlistOnImage && (
-              <div
-                className={clsx(
-                  "empty:hidden",
-                  wishlistBelowCart && "basis-full",
-                )}
-              >
-                <ProductWishlistButton
-                  productId={product.id}
-                  variantId={selectedVariant?.id}
-                  productTitle={product.title}
-                  compact={!wishlistBelowCart}
-                />
-              </div>
+            {formWishlist && !wishlistBelowCart && (
+              <div className="empty:hidden">{formWishlist}</div>
             )}
           </div>
           {canPurchase && (
             <ShopPayButton
-              width="100%"
               variantIdsAndQuantities={[
                 {
                   id: selectedVariant?.id,
                   quantity,
-                  ...(selectedSellingPlanId && {
-                    sellingPlanId: selectedSellingPlanId,
-                  }),
                 },
               ]}
-              storeDomain={storeDomain}
             />
           )}
+          {wishlistBelowCart && formWishlist}
           {selectedVariant?.availableForSale && (
             <LoyaltyPointsHint
               amount={
@@ -524,7 +513,10 @@ export function QuickShopTrigger({
                   forceMount
                   onCloseAutoFocus={handleCloseAutoFocus}
                   data-quick-view-dialog=""
-                  className={clsx("fixed z-10", QUICK_SHOP_MOBILE_FRAME_CLASS)}
+                  className={clsx(
+                    "fixed z-(--z-storefront-dialog)",
+                    QUICK_SHOP_MOBILE_FRAME_CLASS,
+                  )}
                   aria-describedby={undefined}
                 >
                   <QuickShopFade className={QUICK_SHOP_MOBILE_SURFACE_CLASS}>
@@ -571,7 +563,10 @@ export function QuickShopTrigger({
                   forceMount
                   onCloseAutoFocus={handleCloseAutoFocus}
                   data-quick-view-dialog=""
-                  className={clsx("fixed z-10", QUICK_SHOP_DESKTOP_FRAME_CLASS)}
+                  className={clsx(
+                    "fixed z-(--z-storefront-dialog)",
+                    QUICK_SHOP_DESKTOP_FRAME_CLASS,
+                  )}
                   aria-describedby={undefined}
                 >
                   <QuickShopFade className={QUICK_SHOP_DESKTOP_SURFACE_CLASS}>

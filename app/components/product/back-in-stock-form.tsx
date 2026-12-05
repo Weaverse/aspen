@@ -1,7 +1,7 @@
 import { useTranslation } from "@weaverse/hydrogen/react-router";
 import { useEffect, useState } from "react";
 import { useFetcher, useRouteLoaderData } from "react-router";
-import { Button } from "~/components/button";
+import { Button, PRIMARY_ACTION_DESKTOP_HOVER } from "~/components/button";
 import { usePrefixPathWithLocale } from "~/hooks/use-prefix-path-with-locale";
 import type { RootLoader } from "~/root";
 import { translateError } from "~/utils/translated-error";
@@ -81,7 +81,7 @@ export function BackInStockForm({
         />
         <Button
           type="submit"
-          className="h-12 shrink-0 px-5 py-0"
+          className={`h-12 shrink-0 px-5 py-0 ${PRIMARY_ACTION_DESKTOP_HOVER}`}
           loading={fetcher.state === "submitting"}
           disabled={fetcher.state !== "idle"}
         >

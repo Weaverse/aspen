@@ -11,7 +11,7 @@ import {
 import clsx from "clsx";
 import { forwardRef, useEffect, useState } from "react";
 import { sectionBackgroundInputs } from "~/components/background-image";
-import { Button } from "~/components/button";
+import { Button, PRIMARY_ACTION_DESKTOP_HOVER } from "~/components/button";
 import { Image } from "~/components/image";
 import Link from "~/components/link";
 import { Money } from "~/components/money";
@@ -122,12 +122,12 @@ const SingleProductContent = forwardRef<HTMLElement, SingleProductProps>(
       rawI18nHeading,
       "themeContent.sectionsSingleProductIndex.heading",
     );
-    const { storeDomain, product } = loaderData || {};
+    const { product } = loaderData || {};
     const {
       showWishlist,
       wishlistOnImage,
       imagePosition,
-      useAspenImageAppearance,
+      useAspenAppearance,
       wishlistBelowCart,
     } = useProductWishlist(undefined, "image");
     const [selectedVariant, setSelectedVariant] = useState(
@@ -226,10 +226,18 @@ const SingleProductContent = forwardRef<HTMLElement, SingleProductProps>(
       : currentVariant?.quantityAvailable === -1
         ? t("product.unavailable")
         : soldOutText || t("product.soldOut");
+    const formWishlist = showWishlist && !wishlistOnImage && (
+      <ProductWishlistButton
+        productId={product.id}
+        variantId={currentVariant?.id}
+        productTitle={product.title}
+        useAspenAppearance={wishlistBelowCart && useAspenAppearance}
+      />
+    );
 
     return (
       <Section ref={ref} {...rest} backgroundFor="section" overflow="unset">
-        <div className="flex flex-col gap-10 md:gap-16">
+        <div className="flex flex-col gap-10 md:gap-16 lg:gap-26">
           {heading && (
             <h2 className="font-heading font-normal text-[37px] max-md:text-wrap md:text-[44px] uppercase leading-[1.1] tracking-[-0.03em]">
               {heading}
@@ -280,7 +288,7 @@ const SingleProductContent = forwardRef<HTMLElement, SingleProductProps>(
                   variantId={currentVariant?.id}
                   productTitle={product.title}
                   onImage
-                  useAspenAppearance={useAspenImageAppearance}
+                  useAspenAppearance={useAspenAppearance}
                   className={clsx("absolute z-20", imagePosition)}
                 />
               )}
@@ -352,18 +360,11 @@ const SingleProductContent = forwardRef<HTMLElement, SingleProductProps>(
                   )}
                 </div>
 
-                <div
-                  className="sp-button space-y-3"
-                  style={
-                    {
-                      "--shop-pay-button-height": "56px",
-                    } as React.CSSProperties
-                  }
-                >
+                <div className="sp-button flex flex-col gap-3">
                   <div
                     className={clsx(
                       "flex gap-3",
-                      showWishlist && !wishlistOnImage && "flex-wrap",
+                      formWishlist && !wishlistBelowCart && "flex-wrap",
                     )}
                   >
                     <Quantity
@@ -386,37 +387,25 @@ const SingleProductContent = forwardRef<HTMLElement, SingleProductProps>(
                         },
                       ]}
                       data-test="add-to-cart"
-                      className="min-h-[54px] w-full whitespace-normal rounded-lg uppercase [overflow-wrap:anywhere]"
+                      className={`min-h-[54px] w-full whitespace-normal rounded-lg uppercase [overflow-wrap:anywhere] ${PRIMARY_ACTION_DESKTOP_HOVER}`}
                     >
                       {atcText}
                     </AddToCartButton>
-                    {showWishlist && !wishlistOnImage && (
-                      <div
-                        className={clsx(
-                          "empty:hidden",
-                          wishlistBelowCart && "basis-full",
-                        )}
-                      >
-                        <ProductWishlistButton
-                          productId={product.id}
-                          variantId={currentVariant?.id}
-                          productTitle={product.title}
-                        />
-                      </div>
+                    {formWishlist && !wishlistBelowCart && (
+                      <div className="empty:hidden">{formWishlist}</div>
                     )}
                   </div>
                   {canPurchase && (
                     <ShopPayButton
-                      width="100%"
                       variantIdsAndQuantities={[
                         {
                           id: currentVariant?.id,
                           quantity,
                         },
                       ]}
-                      storeDomain={storeDomain}
                     />
                   )}
+                  {wishlistBelowCart && formWishlist}
                 </div>
 
                 {estimatedDeliveryText && (

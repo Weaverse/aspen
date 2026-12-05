@@ -1,7 +1,7 @@
 import { createSchema, useTranslation } from "@weaverse/hydrogen/react-router";
 import { forwardRef } from "react";
 import { useFetcher } from "react-router";
-import { Button } from "~/components/button";
+import { Button, PRIMARY_ACTION_DESKTOP_HOVER } from "~/components/button";
 import type { SectionProps } from "~/components/section";
 import { Section } from "~/components/section";
 import { usePrefixPathWithLocale } from "~/hooks/use-prefix-path-with-locale";
@@ -164,7 +164,7 @@ const ContactForm = forwardRef<HTMLElement, ContactFormProps>((props, ref) => {
           disabled={state !== "idle"}
           className={cn(
             "mx-auto w-fit font-semibold text-sm uppercase leading-none tracking-[0.02em]",
-            wide && "mx-0 self-start",
+            wide ? "mx-0 self-start" : PRIMARY_ACTION_DESKTOP_HOVER,
           )}
         >
           {buttonText}

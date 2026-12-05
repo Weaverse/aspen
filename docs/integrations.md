@@ -377,12 +377,15 @@ setting off, the buttons toggle the product-level entry. The product form can
 show the save count from Themivo's stats endpoint. Aspen caches counts briefly
 and budgets upstream stats requests per API key in each worker.
 
-With **Save for later** enabled, supported lines on the cart page can move
-to the separate saved cart list. The cart page and drawer both show saved
-items, and **Move to cart** restores the saved variant and quantity.
+With **Save for later** enabled, supported lines on the cart page and in the
+cart drawer can move to the separate saved cart list. Shoppers can find saved
+items under **Saved for later** on the Wishlist page. Adding a saved item back
+to the cart restores its variant and quantity.
 Shopify subscription lines and lines with custom
 attributes stay in the cart because the Themivo item API stores variant and
-quantity. Saving writes the destination before removing the source.
+quantity. Saving verifies the quantity of the new saved entry before removing
+the cart line. If the variant already belongs to the saved list, the cart line
+stays in place unless Aspen can verify a retry of that exact transfer.
 Restoring follows [Themivo's headless guide](https://wishlist.themivo.com/docs/headless#add-to-cart-and-orders):
 delete the exact saved variant from its list first, and mutate the cart only
 when Themivo returns `changed: true`. This claim is shared across workers;
@@ -395,9 +398,9 @@ An uncertain cart write or failed compensation reports an incomplete transfer;
 Aspen does not automatically replay an uncertain write. Themivo does not document
 a durable transfer/recovery API, so a process interruption between deletion and
 the cart write cannot be recovered automatically.
-If saving succeeds but Shopify fails to remove the cart
-line, Aspen can retry that line independently of other saves in the same
-session for up to 24 hours.
+After Themivo confirms a save, Aspen can use the mutation response to retry
+if reading the saved list fails. A retry removes the cart line only when the
+matching saved entry or list version and the original cart line can be verified.
 
 Appearance config uses Hydrogen's shared cache with a five-second TTL, including
 failed reads. A cold read can still wait up to the 1.5-second upstream timeout.

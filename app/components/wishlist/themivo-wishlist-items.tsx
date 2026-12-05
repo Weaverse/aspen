@@ -1,6 +1,6 @@
 import { Image } from "~/components/shopify-image";
 import { useThemeSettings } from "@weaverse/hydrogen/react-router";
-import { type CSSProperties, type ReactNode, useEffect, useState } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { useRouteLoaderData } from "react-router";
 import {
   CART_DRAWER_QUANTITY_SIZE_CLASS,
@@ -33,13 +33,11 @@ import { TABLET_MIN_PX } from "~/utils/breakpoints";
 import { cn } from "~/utils/cn";
 import { calculateAspectRatio } from "~/utils/image";
 import type { hydrateThemivoItems } from "~/utils/themivo-products.server";
-import { WishlistIcon } from "./wishlist-icon";
+import { useWishlistLayout } from "./use-wishlist-layout";
+import { WishlistEmptyImage } from "./wishlist-empty-image";
 
 const PAGE_IMAGE_MAX_PX = 360;
 const PAGE_IMAGE_SIZES = `auto, (min-width: ${TABLET_MIN_PX}px) min(${PAGE_IMAGE_MAX_PX}px, 33vw), 38vw`;
-
-const LAYOUT_STORAGE_KEY = "aspen:themivo-wishlist-layout";
-type Layout = "grid" | "list";
 
 type Item = Awaited<ReturnType<typeof hydrateThemivoItems>>[number];
 
@@ -60,33 +58,14 @@ export function ThemivoWishlistItems({
   const appearance = useRouteLoaderData<RootLoader>("root")?.themivoAppearance;
   const allowSwitch =
     rowStyle !== "drawer" && appearance?.allowLayoutSwitch === true;
-  const [preferredLayout, setPreferredLayout] = useState<Layout>();
-  useEffect(() => {
-    if (allowSwitch) {
-      try {
-        const saved = localStorage.getItem(LAYOUT_STORAGE_KEY);
-        if (saved === "grid" || saved === "list") {
-          setPreferredLayout(saved);
-        }
-      } catch {
-        // The layout can still be changed when storage is unavailable.
-      }
-    }
-  }, [allowSwitch]);
-  const layout =
+  const defaultLayout =
     rowStyle === "drawer"
       ? "list"
-      : ((allowSwitch ? preferredLayout : undefined) ??
-        appearance?.wishlistLayout ??
-        (rowStyle ? "list" : "grid"));
-  function chooseLayout(next: Layout) {
-    setPreferredLayout(next);
-    try {
-      localStorage.setItem(LAYOUT_STORAGE_KEY, next);
-    } catch {
-      // Keep the current choice for this view.
-    }
-  }
+      : (appearance?.wishlistLayout ?? (rowStyle ? "list" : "grid"));
+  const { layout, chooseLayout } = useWishlistLayout(
+    defaultLayout,
+    allowSwitch,
+  );
   if (!items.length) {
     return (
       <div className="flex flex-col items-start gap-3">
@@ -400,22 +379,5 @@ function WishlistGridItem({
         {children}
       </div>
     </li>
-  );
-}
-
-function WishlistEmptyImage({ src }: { src: string | null }) {
-  const [failed, setFailed] = useState(false);
-  return src && !failed ? (
-    <Image
-      src={src}
-      alt=""
-      width={128}
-      height={128}
-      className="size-32 rounded-lg object-contain"
-      loading="lazy"
-      onError={() => setFailed(true)}
-    />
-  ) : (
-    <WishlistIcon className="size-6" />
   );
 }

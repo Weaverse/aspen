@@ -112,12 +112,12 @@ both implementations as independent wishlist buttons.
 | --- | --- |
 | Product cards, including Featured Products | Existing card button; selected/displayed variant when Save by variant is on; Aspen or Themivo appearance |
 | Main product, Featured Product, Quick View | Product-page button settings and selected variant; image/form placement as configured |
-| Header | Aspen positions the entry; honors the count switch. Themivo's automatic Online Store header injection toggle is not a headless header visibility contract |
+| Header | **Show wishlist icon in navbar** in Theme Settings controls visibility for both appearances. Wishlist appearance selects the Aspen heart or the icon configured in Themivo. Each appearance has its own **Show wishlist count in navbar** setting in Theme Settings, on by default. The app's Online Store header injection toggle does not control headless visibility |
 | Floating launcher | Follows its enable/position settings; no saved-item count |
-| Wishlist | Drawer/Popup/Page, Grid/List, optional shopper layout switch, prices, Add to cart, Share, empty state and supported translations |
+| Wishlist | Drawer/Popup/Page, Grid/List, optional shopper layout switch, prices, Add to cart, Share, empty state and supported translations. The Wishlist page lists saved cart items and lets shoppers restore them |
 | Multiple lists | Signed-in creation, rename/delete, item moves, subject to list role and feature permissions |
 | Sharing/collaborators | Aspen URLs; shared view is read-only; invitation acceptance requires a signed-in customer |
-| Cart page | Optional Save for later for eligible lines; cart page and drawer display the saved list and can restore items |
+| Cart page and drawer | Optional Save for later for eligible lines |
 
 Shopify theme selectors, app blocks, and vendor custom CSS do not automatically
 apply to React UI. Sign in with Shop is not implemented as a separate identity
@@ -146,11 +146,13 @@ private key or accept a customer ID to construct any of these requests.
 
 ### Save for later and recovery limits
 
-Saving writes the destination before removing the cart source. Only supported
+Saving verifies the quantity in the destination before removing the cart source. Only supported
 lines qualify: selling-plan lines and lines with unsupported custom attributes
-remain in the cart. The drawer displays saved items but does not add a Save for
-later control to every cart line. Session pending-save bookkeeping permits
-retry of an independently failed source removal for up to 24 hours.
+remain in the cart. Shoppers can use Save for later on eligible lines in the cart
+page or drawer and find the saved items in the Wishlist page. If a variant is
+already saved, the cart line stays in place. The signed shopper session records
+confirmed saves for up to 24 hours so a retry can remove the same line after
+matching the cart, quantity, and saved entry.
 
 Restore deletes the exact list/product/variant first. Only `changed: true`
 permits the Shopify cart write; another worker receiving `changed: false`

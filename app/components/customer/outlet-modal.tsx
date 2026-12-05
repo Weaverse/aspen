@@ -17,12 +17,12 @@ export function OutletModal({
     <Dialog.Root defaultOpen>
       <Dialog.Portal>
         <Dialog.Overlay
-          className="fixed inset-0 z-10 bg-black/50 data-[state=open]:animate-fade-in"
+          className="fixed inset-0 z-(--z-storefront-dialog) bg-black/50 data-[state=open]:animate-fade-in"
           style={{ "--fade-in-duration": "100ms" } as React.CSSProperties}
         />
         <Dialog.Content
           className={clsx([
-            "fixed inset-0 z-10 w-screen p-4",
+            "fixed inset-0 z-(--z-storefront-dialog) w-screen p-4",
             "flex items-center justify-center",
             "data-[state=open]:animate-slide-up",
           ])}

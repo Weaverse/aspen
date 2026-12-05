@@ -31,6 +31,12 @@ function fixture(count: number) {
             title: `Item ${item.productId}`,
             handle: `item-${item.productId}`,
             requiresSellingPlan: false,
+            options: [
+              {
+                name: "Color",
+                optionValues: [{ name: "Blue", swatch: { color: "#243b73" } }],
+              },
+            ],
           },
         ],
         [
@@ -79,9 +85,12 @@ function fixture(count: number) {
 for (const count of [125, 126, 500]) {
   test(`hydrates ${count} variant items within the 250-ID limit`, async () => {
     const { items, calls, storefront } = fixture(count);
-    const result = await hydrateThemivoItems(storefront, items, [
-      items[0].productId,
-    ]);
+    const result = await hydrateThemivoItems(
+      storefront,
+      items,
+      [items[0].productId],
+      { savedForLater: true },
+    );
     assert.deepEqual(
       calls.map((batch) => batch.length),
       count === 125 ? [250] : count === 126 ? [250, 2] : [250, 250, 250, 250],
@@ -94,6 +103,8 @@ for (const count of [125, 126, 500]) {
     assert.equal(result[0].price, null);
     assert.equal(result[0].compareAtPrice, null);
     assert.equal(result.at(-1)?.quantity, 2);
+    assert.equal(result[0].swatches[0].selected, true);
+    assert.equal(result[0].swatches[0].color, "#243b73");
     assert.equal(
       result.at(-1)?.merchandiseId,
       `gid://shopify/ProductVariant/${items.at(-1)?.variantId}`,
@@ -104,6 +115,37 @@ for (const count of [125, 126, 500]) {
     });
   });
 }
+
+test("regular wishlist purchases use one unit even when Themivo retains a saved-cart quantity", async () => {
+  const { items, storefront } = fixture(1);
+  const [wishlistItem] = await hydrateThemivoItems(storefront, items, []);
+  const [savedItem] = await hydrateThemivoItems(storefront, items, [], {
+    savedForLater: true,
+  });
+  assert.equal(wishlistItem.quantity, 1);
+  assert.equal(savedItem.quantity, 2);
+});
+
+test("subscription-only products offer plan selection while their variant is available", async () => {
+  const { items, storefront, products } = fixture(1);
+  const productId = "gid://shopify/Product/1";
+  const variantId = "gid://shopify/ProductVariant/1001";
+  products.set(productId, {
+    ...products.get(productId),
+    requiresSellingPlan: true,
+  });
+  const [available] = await hydrateThemivoItems(storefront, items, []);
+  assert.equal(available.needsSellingPlanSelection, true);
+  assert.equal(available.merchandiseId, null);
+
+  products.set(variantId, {
+    ...products.get(variantId),
+    availableForSale: false,
+  });
+  const [unavailable] = await hydrateThemivoItems(storefront, items, []);
+  assert.equal(unavailable.needsSellingPlanSelection, false);
+  assert.equal(unavailable.merchandiseId, null);
+});
 
 test("deduplicates IDs and keeps missing variants unavailable across batches", async () => {
   const { items, calls, storefront, products } = fixture(126);

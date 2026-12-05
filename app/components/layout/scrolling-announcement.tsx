@@ -129,7 +129,7 @@ export function ScrollingAnnouncement() {
     <div
       id="announcement-bar"
       ref={barRef}
-      className="z-10 min-h-11 w-full bg-(--color-topbar-bg) text-(--color-topbar-text) xl:min-h-(--announcement-height)"
+      className="z-(--z-storefront-header) min-h-11 w-full bg-(--color-topbar-bg) text-(--color-topbar-text) xl:min-h-(--announcement-height)"
       style={
         {
           "--announcement-height": `${desktopHeight}px`,

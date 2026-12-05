@@ -5,6 +5,9 @@ import {
   type SectionProps,
   sectionSettings,
 } from "~/components/section";
+import { ASPEN_2026_DESIGN_TOKENS } from "~/weaverse/design-presets";
+
+const { buttonPrimaryBg, buttonPrimaryColor } = ASPEN_2026_DESIGN_TOKENS;
 
 interface VideosProps extends SectionProps {
   children?: ReactNode;
@@ -30,8 +33,8 @@ let Videos = forwardRef<HTMLElement, VideosProps>((props, ref) => {
     addToCartButtonPaddingHorizontal = 12,
     addToCartButtonGap = 8,
     addToCartButtonBorderRadius = 8,
-    addToCartButtonBackgroundColor = "#4D4946",
-    addToCartButtonTextColor = "#F1EEEA",
+    addToCartButtonBackgroundColor = buttonPrimaryBg,
+    addToCartButtonTextColor = buttonPrimaryColor,
     addToCartButtonFontFamily = "body",
     addToCartButtonFontSize = 12,
     addToCartButtonFontStyle = "normal",
@@ -46,8 +49,14 @@ let Videos = forwardRef<HTMLElement, VideosProps>((props, ref) => {
     "--videos-atc-padding-horizontal": `${addToCartButtonPaddingHorizontal}px`,
     "--videos-atc-gap": `${addToCartButtonGap}px`,
     "--videos-atc-radius": `${addToCartButtonBorderRadius}px`,
-    "--videos-atc-background": addToCartButtonBackgroundColor,
-    "--videos-atc-text": addToCartButtonTextColor,
+    "--videos-atc-background":
+      addToCartButtonBackgroundColor?.toUpperCase() === buttonPrimaryBg
+        ? "var(--btn-primary-bg)"
+        : addToCartButtonBackgroundColor,
+    "--videos-atc-text":
+      addToCartButtonTextColor?.toUpperCase() === buttonPrimaryColor
+        ? "var(--btn-primary-text)"
+        : addToCartButtonTextColor,
     "--videos-atc-font-family":
       addToCartButtonFontFamily === "heading"
         ? "var(--font-heading)"
@@ -112,13 +121,13 @@ export let schema: WeaverseComponent["schema"] = {
           type: "color",
           name: "addToCartButtonBackgroundColor",
           label: "Background color",
-          defaultValue: "#4D4946",
+          defaultValue: buttonPrimaryBg,
         },
         {
           type: "color",
           name: "addToCartButtonTextColor",
           label: "Text color",
-          defaultValue: "#F1EEEA",
+          defaultValue: buttonPrimaryColor,
         },
         {
           type: "select",
@@ -191,8 +200,8 @@ export let schema: WeaverseComponent["schema"] = {
     addToCartButtonPaddingHorizontal: 12,
     addToCartButtonGap: 8,
     addToCartButtonBorderRadius: 8,
-    addToCartButtonBackgroundColor: "#4D4946",
-    addToCartButtonTextColor: "#F1EEEA",
+    addToCartButtonBackgroundColor: buttonPrimaryBg,
+    addToCartButtonTextColor: buttonPrimaryColor,
     addToCartButtonFontFamily: "body",
     addToCartButtonFontSize: 12,
     addToCartButtonFontStyle: "normal",

@@ -11,7 +11,7 @@ import {
   useOutletContext,
   useParams,
 } from "react-router";
-import { Button } from "~/components/button";
+import { Button, PRIMARY_ACTION_DESKTOP_HOVER } from "~/components/button";
 import Link from "~/components/link";
 import type { AccountOutletContext } from "~/routes/($locale).account.edit";
 import { translateError } from "~/utils/translated-error";
@@ -184,7 +184,7 @@ export function AccountEditAddressForm() {
             </Link>
           </Dialog.Close>
           <Button
-            className="mb-2"
+            className={`mb-2 ${PRIMARY_ACTION_DESKTOP_HOVER}`}
             type="submit"
             variant="primary"
             disabled={state !== "idle"}

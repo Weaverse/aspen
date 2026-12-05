@@ -2,7 +2,7 @@ import { Tag, Truck, X } from "@phosphor-icons/react";
 import { useTranslation } from "@weaverse/hydrogen/react-router";
 import clsx from "clsx";
 import { useFetcher } from "react-router";
-import { Button } from "~/components/button";
+import { Button, PRIMARY_ACTION_DESKTOP_HOVER } from "~/components/button";
 import { CartForm } from "~/components/cart/cart-action-form";
 import { Link } from "~/components/link";
 import { LoyaltyPointsHint } from "~/components/loyalty/loyalty-points-hint";
@@ -13,7 +13,6 @@ import { usePrefixPathWithLocale } from "~/hooks/use-prefix-path-with-locale";
 import { useTranslatedThemeSettings } from "~/hooks/use-translated-theme-settings";
 import { getCartMutationError } from "~/utils/cart-error";
 import { toggleCartDrawer } from "../layout/cart-drawer";
-import { CART_ACTION_DESKTOP_HOVER } from "./cart-action-styles";
 import { PriceLoadingSpinner } from "./cart-line-item";
 import { CartResponseSync, useCartFetcherSync } from "./cart-sync";
 import type {
@@ -441,8 +440,8 @@ export function CartCheckoutActions({
           disabled={pending}
           className={
             layout === "page"
-              ? `w-full px-6 py-5 uppercase ${CART_ACTION_DESKTOP_HOVER}`
-              : `!px-6 !py-5 h-[54px] w-full uppercase ${CART_ACTION_DESKTOP_HOVER}`
+              ? `w-full px-6 py-5 uppercase ${PRIMARY_ACTION_DESKTOP_HOVER}`
+              : `!px-6 !py-5 h-[54px] w-full uppercase ${PRIMARY_ACTION_DESKTOP_HOVER}`
           }
         >
           {checkoutButtonText || t("cart.checkout")}
