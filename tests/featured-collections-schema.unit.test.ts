@@ -95,7 +95,6 @@ for (const legacyLayout of ["slider", "showcase"] as const) {
       pageId: "spacing-page",
       weaverseApiBase: "https://weaverse.example/api",
       weaverseHost: "https://weaverse.example",
-      weaverseApiKey: "spacing-test-key",
       internal: {},
       requestInfo: {
         pathname: "/",

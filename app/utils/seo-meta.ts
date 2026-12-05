@@ -3,9 +3,7 @@ import type { Thing, WithContext } from "schema-dts";
 
 /**
  * Local port of classic Hydrogen's `getSeoMeta` and `SeoConfig` (removed in
- * Hydrogen 2026.10). Emits the exact same meta descriptors, in the same order,
- * with the same JSON-LD and canonical/hreflang links, so SEO output is
- * unchanged from `main`.
+ * Hydrogen 2026.10). Serializes route SEO, including Open Graph and Twitter cards.
  */
 
 type Maybe<T> = T | null;
@@ -47,12 +45,14 @@ export interface SeoConfig {
   title?: Maybe<string>;
   /** Template with a `%s` placeholder for the title. */
   titleTemplate?: Maybe<string> | null;
-  /** A string becomes `og:image`; objects become `og:<type>:*` tags. */
+  /** Image URLs and structured image, video, or audio metadata. */
   media?:
     | Maybe<string>
     | Partial<SeoMedia>
     | (Partial<SeoMedia> | Maybe<string>)[];
   description?: Maybe<string>;
+  siteName?: Maybe<string>;
+  ogType?: "website" | "article" | "product";
   /** Canonical URL (query string and trailing slash are stripped). */
   url?: Maybe<string>;
   /** Twitter handle, including the `@`. */
@@ -145,6 +145,10 @@ function inferMimeType(url: Maybe<string> | undefined) {
       return "image/svg+xml";
     case "png":
       return "image/png";
+    case "webp":
+      return "image/webp";
+    case "avif":
+      return "image/avif";
     case "gif":
       return "image/gif";
     case "swf":
@@ -156,14 +160,75 @@ function inferMimeType(url: Maybe<string> | undefined) {
   }
 }
 
+function absoluteImageUrl(
+  value: Maybe<string> | undefined,
+  base: SeoConfig["url"],
+) {
+  if (!value?.trim()) {
+    return;
+  }
+  try {
+    const url = new URL(value, base ?? undefined);
+    if (url.protocol === "https:" || url.protocol === "http:") {
+      return url.href;
+    }
+  } catch {
+    return;
+  }
+}
+
+function mediaMeta(seo: MergedSeo): MetaDescriptor[] {
+  const tags: MetaDescriptor[] = [];
+  let primaryImage: string | undefined;
+  for (const media of ensureArray(seo.media)) {
+    if (!media) {
+      continue;
+    }
+    const type = typeof media === "string" ? "image" : (media.type ?? "image");
+    const source = typeof media === "string" ? media : media.url;
+    const url = type === "image" ? absoluteImageUrl(source, seo.url) : source;
+    if (!url) {
+      continue;
+    }
+
+    if (type === "image") {
+      primaryImage ??= url;
+      tags.push({ property: "og:image", content: url });
+    }
+    if (typeof media === "string") {
+      continue;
+    }
+    const properties = {
+      url,
+      secure_url: url.startsWith("https:") ? url : undefined,
+      type: inferMimeType(url),
+      width: media.width,
+      height: media.height,
+      alt: media.altText,
+    };
+    for (const [key, value] of Object.entries(properties)) {
+      if (value) {
+        tags.push({ property: `og:${type}:${key}`, content: value });
+      }
+    }
+  }
+  tags.push({
+    name: "twitter:card",
+    content: primaryImage ? "summary_large_image" : "summary",
+  });
+  if (primaryImage) {
+    tags.push({ name: "twitter:image", content: primaryImage });
+  }
+  return tags;
+}
+
 /**
  * Builds a React Router meta array from one or more SEO configs. Like
  * `Object.assign()`, later configs override earlier ones (falsy values never
  * override), except `jsonLd`, which accumulates so each route keeps its own
  * structured data.
  */
-// A near-literal port of classic Hydrogen's `getSeoMeta`, kept in one piece so
-// its output stays byte-identical; split it only together with a parity test.
+// Preserve the existing canonical, alternates, and JSON-LD merge behavior.
 // oxlint-disable-next-line weaverse/cognitive-complexity -- Preserve classic Hydrogen SEO output; covered by migration parity fixtures.
 export function getSeoMeta(
   ...seoInputs: (SeoConfig | null | undefined)[]
@@ -245,33 +310,6 @@ export function getSeoMeta(
         );
         break;
       }
-      case "media": {
-        for (let media of ensureArray(seo.media)) {
-          if (typeof media === "string") {
-            tags.push({ property: "og:image", content: media });
-          }
-          if (media && typeof media === "object") {
-            let type = media.type || "image";
-            let normalized: Record<string, unknown> = {
-              url: media.url,
-              secure_url: media.url,
-              type: inferMimeType(media.url),
-              width: media.width,
-              height: media.height,
-              alt: media.altText,
-            };
-            for (let field of Object.keys(normalized)) {
-              if (normalized[field]) {
-                tags.push({
-                  property: `og:${type}:${field}`,
-                  content: normalized[field],
-                } as MetaDescriptor);
-              }
-            }
-          }
-        }
-        break;
-      }
       case "jsonLd": {
         for (let block of ensureArray(seo.jsonLd)) {
           if (
@@ -335,6 +373,13 @@ export function getSeoMeta(
       default:
         break;
     }
+  }
+  if (Object.keys(seo).length > 0) {
+    tags.push({ property: "og:type", content: seo.ogType ?? "website" });
+    if (seo.siteName) {
+      tags.push({ property: "og:site_name", content: seo.siteName });
+    }
+    tags.push(...mediaMeta(seo));
   }
   return tags;
 }

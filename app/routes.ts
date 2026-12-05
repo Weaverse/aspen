@@ -7,6 +7,8 @@ import {
 
 export default [
   route("robots.txt", "routes/[robots.txt].tsx"),
+  route("agents.md", "routes/seo/llms.ts", { id: "agents-md" }),
+  route("llms.txt", "routes/seo/llms.ts"),
   ...prefix(":locale?", [
     index("routes/($locale)._index.tsx"),
     route("wishlist", "routes/($locale).wishlist.tsx"),

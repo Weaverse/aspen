@@ -8,7 +8,13 @@ import {
 } from "../app/.server/storefront";
 import { getLegacyBrowseRedirect } from "../app/utils/collection-browse";
 import { getPaginationVariables } from "../app/utils/pagination";
+import type { ProductQuery } from "../app/graphql/storefront-types";
 import { getSeoMeta } from "../app/utils/seo-meta";
+import {
+  localizedSeoMeta,
+  withWeaverseSeo,
+} from "../app/utils/seo-translation";
+import { seoPayload } from "../app/utils/seo.server";
 import { InMemoryCache } from "./helpers/cache";
 
 const secret = "migration-test-session-secret-at-least-32-characters";
@@ -134,6 +140,138 @@ test("ported SEO keeps title, canonical, description and JSON-LD output", () => 
     ),
   );
   assert.ok(meta.some((item) => "script:ld+json" in item));
+});
+
+test("product cards use the featured image and inherit the merchant site name", () => {
+  const url = "https://store.example/fr-fr/products/chair?variant=2";
+  const product = {
+    title: "Chair",
+    featuredImage: { url: "/assets/featured.webp", width: 1200, height: 630 },
+    selectedOrFirstAvailableVariant: {
+      image: { url: "https://cdn.example/selected.png" },
+      price: { amount: "129", currencyCode: "EUR" },
+    },
+  } as NonNullable<ProductQuery["product"]>;
+  const root = { id: "root", data: { seo: { siteName: "Merchant" } } };
+  const meta = localizedSeoMeta(
+    [root],
+    { url },
+    seoPayload.product({ product, url }),
+  );
+  const image = "https://store.example/assets/featured.webp";
+  for (const tag of [
+    { property: "og:type", content: "product" },
+    { property: "og:site_name", content: "Merchant" },
+    { property: "og:image", content: image },
+    { property: "og:image:type", content: "image/webp" },
+    { name: "twitter:card", content: "summary_large_image" },
+    { name: "twitter:image", content: image },
+    { tagName: "link", rel: "canonical", href: url.split("?")[0] },
+  ]) {
+    assert.deepEqual(
+      meta.filter((item) => JSON.stringify(item) === JSON.stringify(tag)),
+      [tag],
+    );
+  }
+});
+
+test("social cards keep route type and skip unsupported image URLs", () => {
+  const tags = getSeoMeta({
+    title: "Journal",
+    url: "https://store.example/blogs",
+    ogType: "article",
+    media: ["data:image/png,invalid", "//cdn.example/journal.png"],
+  });
+  assert.deepEqual(
+    tags.filter((tag) => "property" in tag && tag.property === "og:image"),
+    [{ property: "og:image", content: "https://cdn.example/journal.png" }],
+  );
+  assert.ok(
+    tags.some(
+      (tag) =>
+        "property" in tag &&
+        tag.property === "og:type" &&
+        tag.content === "article",
+    ),
+  );
+  const noImage = getSeoMeta({
+    title: "Page",
+    media: "data:image/png,invalid",
+  });
+  assert.ok(
+    noImage.some(
+      (tag) =>
+        "name" in tag &&
+        tag.name === "twitter:card" &&
+        tag.content === "summary",
+    ),
+  );
+  assert.ok(
+    !noImage.some((tag) => "name" in tag && tag.name === "twitter:image"),
+  );
+});
+
+test("Custom Page metadata prefers Studio and keeps the locale canonical", () => {
+  const canonical = "https://store.example/fr-fr/custom";
+  const image = "https://cdn.example/studio.png";
+  const route = getSeoMeta({
+    title: "Storefront",
+    description: "Storefront description",
+    siteName: "Merchant",
+    url: canonical,
+    media: { url: "https://cdn.example/default.webp", width: 1200 },
+  });
+  const merged = withWeaverseSeo(route, [
+    { title: "Studio custom page" },
+    { name: "description", content: "Studio description" },
+    { property: "og:type", content: "article" },
+    { property: "og:image", content: image },
+    { name: "twitter:title", content: "Studio Twitter title" },
+    { name: "twitter:card", content: "summary_large_image" },
+    { name: "twitter:image", content: image },
+    { tagName: "link", rel: "canonical", href: "https://store.example/custom" },
+  ]);
+
+  assert.deepEqual(
+    merged.filter((tag) => "title" in tag),
+    [{ title: "Studio custom page" }],
+  );
+  assert.deepEqual(
+    merged.filter((tag) => "rel" in tag && tag.rel === "canonical"),
+    [{ tagName: "link", rel: "canonical", href: canonical }],
+  );
+  for (const [key, content] of [
+    ["description", "Studio description"],
+    ["og:type", "article"],
+    ["og:site_name", "Merchant"],
+    ["og:image", image],
+    ["twitter:title", "Studio Twitter title"],
+    ["twitter:card", "summary_large_image"],
+    ["twitter:image", image],
+  ]) {
+    const values = merged.flatMap((tag) =>
+      ("name" in tag && tag.name === key) ||
+      ("property" in tag && tag.property === key)
+        ? [tag.content]
+        : [],
+    );
+    assert.deepEqual(values, [content], key);
+  }
+  assert.ok(
+    !merged.some(
+      (tag) =>
+        "property" in tag &&
+        typeof tag.property === "string" &&
+        tag.property.startsWith("og:image:"),
+    ),
+  );
+  assert.deepEqual(withWeaverseSeo(route, []), route);
+  const studioCanonical = {
+    tagName: "link",
+    rel: "canonical",
+    href: canonical,
+  };
+  assert.deepEqual(withWeaverseSeo([], [studioCanonical]), [studioCanonical]);
 });
 
 test("Shopify redirects preserve market prefixes during single-fetch navigation", async () => {

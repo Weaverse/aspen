@@ -6,6 +6,7 @@ import { getCartHandlers } from "~/.server/cart";
 import { createAppLoadContext } from "~/.server/context";
 import { getCustomerAccountHandlers } from "~/.server/customer-account";
 import { marketAwareRedirect } from "~/.server/market-redirect";
+import { handleUcpDiscovery } from "~/.server/ucp";
 import {
   getCanonicalLocaleRedirect,
   getLocaleSegment,
@@ -43,6 +44,11 @@ export default {
           new URL(url.pathname.replace(/\/{2,}/g, "/") + url.search, url),
           301,
         );
+      const discovery = handleUcpDiscovery(
+        request,
+        env.UCP_PROFILE_OXYGEN_ORIGIN,
+      );
+      if (discovery) return await discovery;
       const context = await createAppLoadContext(
         request,
         env,
