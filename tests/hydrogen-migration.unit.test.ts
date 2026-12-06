@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { type LoaderFunctionArgs, matchRoutes } from "react-router";
 import { cartHandlers } from "../app/.server/cart";
 import { AppSession } from "../app/.server/session";
 import {
@@ -9,6 +10,8 @@ import {
 import { getLegacyBrowseRedirect } from "../app/utils/collection-browse";
 import { getPaginationVariables } from "../app/utils/pagination";
 import type { ProductQuery } from "../app/graphql/storefront-types";
+import routes from "../app/routes";
+import * as customRoute from "../app/routes/($locale).$";
 import { getSeoMeta } from "../app/utils/seo-meta";
 import {
   localizedSeoMeta,
@@ -273,6 +276,106 @@ test("Custom Page metadata prefers Studio and keeps the locale canonical", () =>
   };
   assert.deepEqual(withWeaverseSeo([], [studioCanonical]), [studioCanonical]);
 });
+
+for (const pathname of ["/fr-fr/custom", "/custom/nested"]) {
+  test(`Custom route ${pathname} applies Studio SEO to the matched page`, async () => {
+    const canonical = `https://store.example${pathname}`;
+    const url = new URL(`${canonical}?utm_source=test`);
+    const matches = matchRoutes(
+      routes.map(({ file, path }) => ({ id: file, path })),
+      url.pathname,
+    );
+    const match = matches?.at(-1);
+    assert.equal(match?.route.id, "routes/($locale).$.tsx");
+    assert.ok(match);
+
+    const studioPage = {
+      id: "custom-page",
+      seo: {
+        title: "Studio page title",
+        description: "Studio page description",
+        canonicalUrl: "https://store.example/default-page",
+        openGraph: { title: "Studio Open Graph title" },
+        twitter: { title: "Studio Twitter title" },
+      },
+    };
+    const context = {
+      weaverse: {
+        async loadPage({ type }: { type: string }) {
+          assert.equal(type, "CUSTOM");
+          return { page: studioPage };
+        },
+      },
+    } as LoaderFunctionArgs["context"];
+    const data = await customRoute.loader({
+      context,
+      params: match.params,
+      request: new Request(url),
+      url,
+      pattern: match.route.path ?? "",
+    });
+    const rootData = {
+      seo: seoPayload.root({
+        shop: {
+          id: "gid://shopify/Shop/1",
+          name: "Default shop",
+          description: "Default shop description",
+          primaryDomain: { url: url.origin },
+          brand: null,
+        },
+        url: url.href,
+      }),
+    };
+    const metaArgs = {
+      data,
+      loaderData: data,
+      location: {
+        pathname: url.pathname,
+        search: url.search,
+        hash: "",
+        state: null,
+        key: "default",
+      },
+      params: match.params,
+      matches: [
+        {
+          id: "root",
+          pathname: "/",
+          params: match.params,
+          data: rootData,
+          loaderData: rootData,
+          meta: [],
+        },
+      ],
+    };
+    const tags = customRoute.meta(metaArgs);
+
+    assert.deepEqual(
+      tags.filter((tag) => "title" in tag),
+      [{ title: "Studio page title" }],
+    );
+    assert.deepEqual(
+      tags.filter((tag) => "rel" in tag && tag.rel === "canonical"),
+      [{ tagName: "link", rel: "canonical", href: canonical }],
+    );
+    for (const [key, content] of [
+      ["description", "Studio page description"],
+      ["og:title", "Studio Open Graph title"],
+      ["twitter:title", "Studio Twitter title"],
+    ]) {
+      assert.deepEqual(
+        tags.flatMap((tag) =>
+          ("name" in tag && tag.name === key) ||
+          ("property" in tag && tag.property === key)
+            ? [tag.content]
+            : [],
+        ),
+        [content],
+        key,
+      );
+    }
+  });
+}
 
 test("Shopify redirects preserve market prefixes during single-fetch navigation", async () => {
   const { marketAwareRedirect } =
