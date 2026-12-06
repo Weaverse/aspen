@@ -207,6 +207,7 @@ function RootLayout({ children }: { children?: React.ReactNode }) {
         )}
 
         <link rel="stylesheet" href={styles} />
+        <link rel="ucp" href="/.well-known/ucp" />
         <Meta />
         <Links />
         <GlobalStyle />

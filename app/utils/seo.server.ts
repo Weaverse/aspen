@@ -20,6 +20,7 @@ function root({
 }): SeoConfig {
   return {
     title: shop?.name,
+    siteName: shop?.name,
     titleTemplate: shop?.name ? `%s | ${shop.name}` : "%s",
     description: truncate(shop?.description ?? ""),
     handle: "@weaverse",
@@ -165,10 +166,12 @@ function product({
     productData?.seo?.description ?? productData?.description ?? "",
   );
   const selectedVariant = productData?.selectedOrFirstAvailableVariant;
+  const image = productData?.featuredImage ?? selectedVariant?.image;
   return {
+    ogType: "product",
     title: productData?.seo?.title ?? productData?.title,
     description,
-    media: selectedVariant?.image,
+    media: image ? { ...image, type: "image" } : undefined,
     jsonLd: productJsonLd({ product: productData, selectedVariant, url }),
   };
 }
@@ -327,6 +330,7 @@ function article({
   url: Request["url"];
 }): SeoConfig {
   return {
+    ogType: "article",
     title: articleData?.seo?.title ?? articleData?.title,
     description: truncate(articleData?.seo?.description ?? ""),
     titleTemplate: "seo.journalTemplate",
