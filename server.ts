@@ -4,8 +4,7 @@ import { handleShopifyRedirects, handleShopifyRoutes } from "@shopify/hydrogen";
 import { createRequestHandler, RouterContextProvider } from "react-router";
 import {
   getAgentMarkdownPage,
-  prefersAgentMarkdown,
-  serveAgentMarkdown,
+  resolveAgentMarkdownResponse,
 } from "~/.server/agent-markdown";
 import { getCartHandlers } from "~/.server/cart";
 import { createAppLoadContext } from "~/.server/context";
@@ -86,10 +85,6 @@ export default {
       const markdownPage = unsupportedMarket
         ? null
         : getAgentMarkdownPage(request, neutralPath);
-      const markdown =
-        markdownPage && prefersAgentMarkdown(request.headers.get("Accept"))
-          ? await serveAgentMarkdown(request, markdownPage, context)
-          : null;
       const isCartPermalink =
         /^\/cart\/[^/]+:\d+/.test(url.pathname) &&
         !url.searchParams.has("payment");
@@ -104,13 +99,16 @@ export default {
             handlers: [getCartHandlers(env), getCustomerAccountHandlers(env)],
           });
       let response =
-        markdown ??
-        (owned
-          ? await owned
-          : await handleRequest(
-              request,
-              Object.assign(new RouterContextProvider(), context),
-            ));
+        (await resolveAgentMarkdownResponse(
+          request,
+          markdownPage,
+          context,
+          owned,
+        )) ??
+        (await handleRequest(
+          request,
+          Object.assign(new RouterContextProvider(), context),
+        ));
       if (response.status === 404 && !unsupportedMarket) {
         const redirected = await marketAwareRedirect(request, (lookupRequest) =>
           handleShopifyRedirects({

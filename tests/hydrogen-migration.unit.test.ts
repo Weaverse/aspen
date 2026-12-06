@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { handleShopifyRoutes } from "@shopify/hydrogen";
 import { type LoaderFunctionArgs, matchRoutes } from "react-router";
 import { cartHandlers } from "../app/.server/cart";
 import { loadProductSeoVariants } from "../app/.server/product-seo-variants";
 import {
   getAgentMarkdownPage,
   prefersAgentMarkdown,
+  resolveAgentMarkdownResponse,
 } from "../app/.server/agent-markdown";
 import { AppSession } from "../app/.server/session";
 import {
@@ -14,6 +16,7 @@ import {
 } from "../app/.server/storefront";
 import { getLegacyBrowseRedirect } from "../app/utils/collection-browse";
 import { getPaginationVariables } from "../app/utils/pagination";
+import { routeTemplates } from "../app/utils/route-templates";
 import type { ProductQuery } from "../app/graphql/storefront-types";
 import routes from "../app/routes";
 import * as customRoute from "../app/routes/($locale).$";
@@ -218,6 +221,136 @@ test("agent Markdown is opt-in for public homepage and product document requests
   assert.equal(prefersAgentMarkdown("text/*,text/markdown;q=0.5"), false);
 });
 
+test("Markdown waits for Hydrogen to redirect a variant ID before rendering the selected offer", async (t) => {
+  const pathname = "/fr-fr/products/chair";
+  const request = new Request(
+    `https://store.example${pathname}?variant=2&ref=campaign`,
+    {
+      headers: { Accept: "text/markdown" },
+    },
+  );
+  const makeStorefront = (incomingRequest: Request) =>
+    createRequestStorefront({
+      request: incomingRequest,
+      env: { PUBLIC_STORE_DOMAIN: "store.example" } as Env,
+      cache: new InMemoryCache(),
+      waitUntil: () => undefined,
+    });
+  const storefront = makeStorefront(request);
+  const lookup = t.mock.method(
+    storefront,
+    "graphql",
+    async (_query: unknown, { variables }: { variables: { id: string } }) => {
+      assert.equal(variables.id, "gid://shopify/ProductVariant/2");
+      return {
+        data: {
+          node: {
+            selectedOptions: [{ name: "Couleur", value: "Moss" }],
+            product: { handle: "chair" },
+          },
+        },
+      };
+    },
+  );
+  const dispatch = (
+    incomingRequest: Request,
+    client: ReturnType<typeof makeStorefront>,
+  ) =>
+    resolveAgentMarkdownResponse(
+      incomingRequest,
+      getAgentMarkdownPage(incomingRequest, "/products/chair"),
+      { storefront: client },
+      handleShopifyRoutes({
+        request: incomingRequest,
+        storefrontClient: client,
+        requestContext: client.requestContext,
+        routeTemplates,
+      }),
+    );
+  const redirect = await dispatch(request, storefront);
+  assert.equal(redirect?.status, 302);
+  assert.equal(lookup.mock.callCount(), 1);
+  const location = new URL(redirect.headers.get("location"));
+  assert.equal(location.pathname, pathname);
+  assert.equal(location.searchParams.get("variant"), null);
+  assert.equal(location.searchParams.get("Couleur"), "Moss");
+  assert.equal(location.searchParams.get("ref"), "campaign");
+
+  const nextRequest = new Request(location, { headers: request.headers });
+  const nextStorefront = makeStorefront(nextRequest);
+  t.mock.method(
+    nextStorefront,
+    "graphql",
+    async (
+      _query: unknown,
+      {
+        variables,
+      }: { variables: { selectedOptions: { name: string; value: string }[] } },
+    ) => {
+      assert.ok(
+        variables.selectedOptions.some(
+          ({ name, value }) => name === "Couleur" && value === "Moss",
+        ),
+      );
+      return {
+        data: {
+          shop: { refundPolicy: null },
+          product: {
+            handle: "chair",
+            title: "Chair",
+            selectedOrFirstAvailableVariant: {
+              title: "Moss",
+              price: { amount: "249.00", currencyCode: "EUR" },
+              availableForSale: false,
+            },
+          },
+        },
+      };
+    },
+  );
+  const markdown = await dispatch(nextRequest, nextStorefront);
+  assert.equal(markdown?.status, 200);
+  assert.match(markdown.headers.get("content-type"), /^text\/markdown/);
+  const body = await markdown.text();
+  assert.match(body, /^- Variant: Moss$/m);
+  assert.match(body, /^- Price: 249\.00 EUR$/m);
+  assert.match(body, /^- Availability: Out of stock$/m);
+});
+
+test("organization publishes only the localized store-wide refund policy link", () => {
+  const shop = {
+    id: "gid://shopify/Shop/1",
+    name: "Merchant",
+    description: "Store description",
+    primaryDomain: { url: "https://store.example" },
+    brand: null,
+  };
+  const url = "https://store.example/fr-fr/products/chair?ref=campaign";
+  const withPolicy = seoPayload.root({
+    shop,
+    refundPolicyHandle: "refund-policy",
+    url,
+  });
+  const withoutPolicy = seoPayload.root({ shop, url });
+  const organization = withPolicy.jsonLd;
+  assert.ok(
+    organization &&
+      "@type" in organization &&
+      organization["@type"] === "Organization",
+  );
+  assert.deepEqual(organization.hasMerchantReturnPolicy, {
+    "@type": "MerchantReturnPolicy",
+    merchantReturnLink: "https://store.example/fr-fr/policies/refund-policy",
+  });
+  const organizationWithoutPolicy = withoutPolicy.jsonLd;
+  assert.ok(
+    organizationWithoutPolicy &&
+      "@type" in organizationWithoutPolicy &&
+      organizationWithoutPolicy["@type"] === "Organization",
+  );
+  assert.equal(organizationWithoutPolicy.hasMerchantReturnPolicy, undefined);
+});
+
 test("product structured data emits Schema.org option properties and keeps custom options", () => {
   const makeVariant = (id: string, color: string) => ({
     id,
@@ -242,7 +375,6 @@ test("product structured data emits Schema.org option properties and keeps custo
       adjacentVariants: [],
     } as NonNullable<ProductQuery["product"]>,
     seoVariants: [makeVariant("1", "Amber"), makeVariant("2", "Moss")],
-    refundPolicy: { body: "Returns accepted", handle: "refund-policy" },
     url: "https://store.example/fr-fr/products/chair?Color=Moss&utm_source=email",
   });
   const schema = JSON.parse(JSON.stringify(data.jsonLd))[1];
@@ -271,9 +403,10 @@ test("product structured data emits Schema.org option properties and keeps custo
     schema.hasVariant[1].offers.url,
     "https://store.example/fr-fr/products/chair?Couleur=Moss&Taille=Standard&Frame+finish=Matte",
   );
-  assert.equal(
-    schema.hasVariant[1].offers.hasMerchantReturnPolicy.merchantReturnLink,
-    "https://store.example/fr-fr/policies/refund-policy",
+  assert.ok(
+    schema.hasVariant.every(
+      ({ offers }) => !Object.hasOwn(offers, "hasMerchantReturnPolicy"),
+    ),
   );
 });
 

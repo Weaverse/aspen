@@ -10,7 +10,6 @@ import type {
 import type {
   BreadcrumbList,
   CollectionPage,
-  MerchantReturnPolicy,
   Product as ProductSchema,
   ProductGroup,
 } from "schema-dts";
@@ -21,11 +20,16 @@ import type { SeoConfig } from "~/utils/seo-meta";
 
 function root({
   shop,
+  refundPolicyHandle,
   url,
 }: {
   shop: ShopFragment;
+  refundPolicyHandle?: string;
   url: Request["url"];
 }): SeoConfig {
+  const requestUrl = new URL(url);
+  const locale = getLocaleSegment(requestUrl.pathname);
+  const localePath = locale ? `/${locale}` : "";
   return {
     title: shop?.name,
     siteName: shop?.name,
@@ -42,6 +46,15 @@ function root({
       "@type": "Organization",
       name: shop.name,
       logo: shop.brand?.logo?.image?.url,
+      hasMerchantReturnPolicy: refundPolicyHandle
+        ? {
+            "@type": "MerchantReturnPolicy",
+            merchantReturnLink: new URL(
+              `${localePath}/policies/${encodeURIComponent(refundPolicyHandle)}`,
+              requestUrl,
+            ).href,
+          }
+        : undefined,
       sameAs: [
         "https://twitter.com/weaverseio",
         "https://facebook.com/weaverse",
@@ -121,12 +134,10 @@ function productJsonLd({
   product: productData,
   seoVariants,
   url,
-  refundPolicy,
 }: {
   product: NonNullable<ProductQuery["product"]>;
   seoVariants?: SeoVariants;
   url: string;
-  refundPolicy?: ProductQuery["shop"]["refundPolicy"];
 }): SeoConfig["jsonLd"] {
   const pageUrl = new URL(url);
   pageUrl.search = "";
@@ -143,16 +154,6 @@ function productJsonLd({
   const brand = productData.vendor
     ? { "@type": "Brand" as const, name: productData.vendor }
     : undefined;
-  const hasMerchantReturnPolicy: MerchantReturnPolicy | undefined =
-    refundPolicy?.body.trim() && refundPolicy.handle
-      ? {
-          "@type": "MerchantReturnPolicy",
-          merchantReturnLink: new URL(
-            `${localePath}/policies/${encodeURIComponent(refundPolicy.handle)}`,
-            pageUrl,
-          ).href,
-        }
-      : undefined;
   const selected = productData.selectedOrFirstAvailableVariant;
   const fallbackVariants = selected
     ? [selected, ...productData.adjacentVariants]
@@ -215,7 +216,6 @@ function productJsonLd({
         price: variant.price.amount,
         priceCurrency: variant.price.currencyCode,
         url: variantUrl.href,
-        hasMerchantReturnPolicy,
       },
     };
   };
@@ -270,12 +270,10 @@ function productJsonLd({
 function product({
   product: productData,
   seoVariants,
-  refundPolicy,
   url,
 }: {
   product: ProductQuery["product"];
   seoVariants?: SeoVariants;
-  refundPolicy?: ProductQuery["shop"]["refundPolicy"];
   url: Request["url"];
 }): SeoConfig {
   const description = truncate(
@@ -289,7 +287,7 @@ function product({
     description,
     media: image ? { ...image, type: "image" } : undefined,
     jsonLd: productData
-      ? productJsonLd({ product: productData, seoVariants, refundPolicy, url })
+      ? productJsonLd({ product: productData, seoVariants, url })
       : undefined,
   };
 }

@@ -78,7 +78,6 @@ export async function loader({ params, request, context }: LoaderFunctionArgs) {
     seo: seoPayload.product({
       product,
       seoVariants,
-      refundPolicy: shop.refundPolicy,
       url: request.url,
     }),
     recommended,

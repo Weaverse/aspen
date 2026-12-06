@@ -75,10 +75,28 @@ function markdownText(value: string | null | undefined) {
     .replace(/[\\`*_[\]<>#~|]/g, "\\$&");
 }
 
-export async function serveAgentMarkdown(
+export async function resolveAgentMarkdownResponse(
+  request: Request,
+  page: ReturnType<typeof getAgentMarkdownPage>,
+  context: Pick<Awaited<ReturnType<typeof createAppLoadContext>>, "storefront">,
+  shopifyResponse: Promise<Response> | null,
+) {
+  const ownedResponse = await shopifyResponse;
+  if (ownedResponse) {
+    return ownedResponse;
+  }
+
+  return page && prefersAgentMarkdown(request.headers.get("Accept"))
+    ? serveAgentMarkdown(request, page, context)
+    : null;
+}
+
+async function serveAgentMarkdown(
   request: Request,
   page: NonNullable<ReturnType<typeof getAgentMarkdownPage>>,
-  { storefront }: Awaited<ReturnType<typeof createAppLoadContext>>,
+  {
+    storefront,
+  }: Pick<Awaited<ReturnType<typeof createAppLoadContext>>, "storefront">,
 ) {
   const url = new URL(request.url);
   const locale = getLocaleSegment(url.pathname);
