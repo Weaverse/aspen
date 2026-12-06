@@ -13,7 +13,7 @@ import {
   useSelectedVariant,
 } from "~/components/product/product-form";
 import { Analytics } from "~/components/root/analytics";
-import { PRODUCT_QUERY } from "~/graphql/queries";
+import { PRODUCT_QUERY, PRODUCT_SEO_VARIANTS_QUERY } from "~/graphql/queries";
 import type { ProductQuery } from "~/graphql/storefront-types";
 import { CACHE_DEFAULT, routeHeaders } from "~/utils/cache";
 import {
@@ -42,17 +42,25 @@ export async function loader({ params, request, context }: LoaderFunctionArgs) {
 
   const { storefront, weaverse } = context;
   const selectedOptions = getSelectedProductOptions(request);
-  const [{ shop, product }, weaverseData, productReviews] = await Promise.all([
-    storefront
-      .graphql(PRODUCT_QUERY, {
-        variables: { handle, selectedOptions },
-        cache: CACHE_DEFAULT,
-      })
-      .then(unwrapStorefront),
-    weaverse.loadPage({ type: "PRODUCT", handle }),
-    getJudgeMeProductReviews({ context, handle }),
-    // Add other queries here, so that they are loaded in parallel
-  ]);
+  const [{ shop, product }, weaverseData, productReviews, seoVariants] =
+    await Promise.all([
+      storefront
+        .graphql(PRODUCT_QUERY, {
+          variables: { handle, selectedOptions },
+          cache: CACHE_DEFAULT,
+        })
+        .then(unwrapStorefront),
+      weaverse.loadPage({ type: "PRODUCT", handle }),
+      getJudgeMeProductReviews({ context, handle }),
+      storefront
+        .graphql(PRODUCT_SEO_VARIANTS_QUERY, {
+          variables: { handle },
+          cache: CACHE_DEFAULT,
+        })
+        .then((result) => result.data?.product?.variants.nodes)
+        .catch(() => undefined),
+      // Add other queries here, so that they are loaded in parallel
+    ]);
 
   if (!product?.id) {
     throw new Response("product", { status: 404 });
@@ -72,7 +80,12 @@ export async function loader({ params, request, context }: LoaderFunctionArgs) {
     weaverseData,
     productReviews,
     storeDomain: shop.primaryDomain.url,
-    seo: seoPayload.product({ product, url: request.url }),
+    seo: seoPayload.product({
+      product,
+      seoVariants,
+      refundPolicy: shop.refundPolicy,
+      url: request.url,
+    }),
     recommended,
     selectedOptions,
   };

@@ -2,6 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { type LoaderFunctionArgs, matchRoutes } from "react-router";
 import { cartHandlers } from "../app/.server/cart";
+import {
+  getAgentMarkdownPage,
+  prefersAgentMarkdown,
+} from "../app/.server/agent-markdown";
 import { AppSession } from "../app/.server/session";
 import {
   createRequestStorefront,
@@ -150,9 +154,11 @@ test("product cards use the featured image and inherit the merchant site name", 
   const product = {
     title: "Chair",
     featuredImage: { url: "/assets/featured.webp", width: 1200, height: 630 },
+    adjacentVariants: [],
     selectedOrFirstAvailableVariant: {
       image: { url: "https://cdn.example/selected.png" },
       price: { amount: "129", currencyCode: "EUR" },
+      selectedOptions: [],
     },
   } as NonNullable<ProductQuery["product"]>;
   const root = { id: "root", data: { seo: { siteName: "Merchant" } } };
@@ -176,6 +182,88 @@ test("product cards use the featured image and inherit the merchant site name", 
       [tag],
     );
   }
+});
+
+test("agent Markdown is opt-in for public homepage and product document requests", () => {
+  const product = "https://store.example/fr-fr/products/chair";
+  assert.deepEqual(
+    getAgentMarkdownPage(new Request(product), "/products/chair"),
+    { type: "product", handle: "chair" },
+  );
+  assert.equal(
+    getAgentMarkdownPage(
+      new Request(product + "?isDesignMode=true"),
+      "/products/chair",
+    ),
+    null,
+  );
+  assert.equal(
+    getAgentMarkdownPage(
+      new Request(product, { method: "POST" }),
+      "/products/chair",
+    ),
+    null,
+  );
+  assert.equal(
+    getAgentMarkdownPage(
+      new Request(product + ".data"),
+      "/products/chair.data",
+    ),
+    null,
+  );
+  assert.equal(prefersAgentMarkdown("text/markdown"), true);
+  assert.equal(prefersAgentMarkdown("text/markdown;q=0, */*"), false);
+  assert.equal(prefersAgentMarkdown("text/html,text/markdown;q=0.5"), false);
+  assert.equal(prefersAgentMarkdown("text/*,text/markdown;q=0.5"), false);
+});
+
+test("product structured data preserves real variants, prices, availability, and policy URLs", () => {
+  const makeVariant = (id: string, color: string) => ({
+    id,
+    title: color,
+    selectedOptions: [{ name: "Color", value: color }],
+    availableForSale: color === "Amber",
+    price: { amount: "249.00", currencyCode: "EUR" as const },
+    image: null,
+    sku: color === "Amber" ? "CHAIR-AMBER" : null,
+    barcode: color === "Amber" ? "4006381333931" : null,
+  });
+  const data = seoPayload.product({
+    product: {
+      id: "gid://shopify/Product/1",
+      title: "Chair",
+      description: "A chair",
+      featuredImage: { url: "https://cdn.example/chair.jpg" },
+      adjacentVariants: [],
+    } as NonNullable<ProductQuery["product"]>,
+    seoVariants: [makeVariant("1", "Amber"), makeVariant("2", "Moss")],
+    refundPolicy: { body: "Returns accepted", handle: "refund-policy" },
+    url: "https://store.example/fr-fr/products/chair?Color=Moss&utm_source=email",
+  });
+  const schema = JSON.parse(JSON.stringify(data.jsonLd))[1];
+  assert.equal(schema["@type"], "ProductGroup");
+  assert.equal(schema.productGroupID, "gid://shopify/Product/1");
+  assert.equal(schema.hasVariant[0].gtin, "4006381333931");
+  assert.equal(schema.hasVariant[0].sku, "CHAIR-AMBER");
+  assert.equal(schema.hasVariant[1].sku, undefined);
+  assert.equal(schema.hasVariant[1].gtin, undefined);
+  assert.equal(
+    schema.hasVariant[0].offers.availability,
+    "https://schema.org/InStock",
+  );
+  assert.equal(
+    schema.hasVariant[1].offers.availability,
+    "https://schema.org/OutOfStock",
+  );
+  assert.equal(schema.hasVariant[1].offers.priceCurrency, "EUR");
+  assert.equal(
+    schema.hasVariant[1].offers.url,
+    "https://store.example/fr-fr/products/chair?Color=Moss",
+  );
+  assert.equal(
+    schema.hasVariant[1].offers.hasMerchantReturnPolicy.merchantReturnLink,
+    "https://store.example/fr-fr/policies/refund-policy",
+  );
 });
 
 test("social cards keep route type and skip unsupported image URLs", () => {

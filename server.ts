@@ -2,6 +2,11 @@ import { isPrivateWishlistPath } from "~/utils/themivo-script-preview";
 import * as serverBuild from "virtual:react-router/server-build";
 import { handleShopifyRedirects, handleShopifyRoutes } from "@shopify/hydrogen";
 import { createRequestHandler, RouterContextProvider } from "react-router";
+import {
+  getAgentMarkdownPage,
+  prefersAgentMarkdown,
+  serveAgentMarkdown,
+} from "~/.server/agent-markdown";
 import { getCartHandlers } from "~/.server/cart";
 import { createAppLoadContext } from "~/.server/context";
 import { getCustomerAccountHandlers } from "~/.server/customer-account";
@@ -78,6 +83,13 @@ export default {
       )
         return new Response(null, { status: 404 });
       const { storefront, session } = context;
+      const markdownPage = unsupportedMarket
+        ? null
+        : getAgentMarkdownPage(request, neutralPath);
+      const markdown =
+        markdownPage && prefersAgentMarkdown(request.headers.get("Accept"))
+          ? await serveAgentMarkdown(request, markdownPage, context)
+          : null;
       const isCartPermalink =
         /^\/cart\/[^/]+:\d+/.test(url.pathname) &&
         !url.searchParams.has("payment");
@@ -91,12 +103,14 @@ export default {
             routeTemplates,
             handlers: [getCartHandlers(env), getCustomerAccountHandlers(env)],
           });
-      let response = owned
-        ? await owned
-        : await handleRequest(
-            request,
-            Object.assign(new RouterContextProvider(), context),
-          );
+      let response =
+        markdown ??
+        (owned
+          ? await owned
+          : await handleRequest(
+              request,
+              Object.assign(new RouterContextProvider(), context),
+            ));
       if (response.status === 404 && !unsupportedMarket) {
         const redirected = await marketAwareRedirect(request, (lookupRequest) =>
           handleShopifyRedirects({
@@ -123,6 +137,9 @@ export default {
       const headers = new Headers((await session.commit()) ?? undefined);
       for (const [name, value] of headers) response.headers.append(name, value);
       storefront.requestContext.applyResponseHeaders(response.headers);
+      if (markdownPage) {
+        response.headers.append("Vary", "Accept");
+      }
       // Aspen still streams cart/wishlist/account data from the root loader.
       // Those documents and currency-session responses must stay private.
       if (
