@@ -1,7 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { handleShopifyRoutes } from "@shopify/hydrogen";
 import { type LoaderFunctionArgs, matchRoutes } from "react-router";
 import { cartHandlers } from "../app/.server/cart";
+import { loadProductSeoVariants } from "../app/.server/product-seo-variants";
+import {
+  getAgentMarkdownPage,
+  prefersAgentMarkdown,
+  resolveAgentMarkdownResponse,
+} from "../app/.server/agent-markdown";
 import { AppSession } from "../app/.server/session";
 import {
   createRequestStorefront,
@@ -9,6 +16,7 @@ import {
 } from "../app/.server/storefront";
 import { getLegacyBrowseRedirect } from "../app/utils/collection-browse";
 import { getPaginationVariables } from "../app/utils/pagination";
+import { routeTemplates } from "../app/utils/route-templates";
 import type { ProductQuery } from "../app/graphql/storefront-types";
 import routes from "../app/routes";
 import * as customRoute from "../app/routes/($locale).$";
@@ -150,9 +158,11 @@ test("product cards use the featured image and inherit the merchant site name", 
   const product = {
     title: "Chair",
     featuredImage: { url: "/assets/featured.webp", width: 1200, height: 630 },
+    adjacentVariants: [],
     selectedOrFirstAvailableVariant: {
       image: { url: "https://cdn.example/selected.png" },
       price: { amount: "129", currencyCode: "EUR" },
+      selectedOptions: [],
     },
   } as NonNullable<ProductQuery["product"]>;
   const root = { id: "root", data: { seo: { siteName: "Merchant" } } };
@@ -176,6 +186,308 @@ test("product cards use the featured image and inherit the merchant site name", 
       [tag],
     );
   }
+});
+
+test("agent Markdown is opt-in for public homepage and product document requests", () => {
+  const product = "https://store.example/fr-fr/products/chair";
+  assert.deepEqual(
+    getAgentMarkdownPage(new Request(product), "/products/chair"),
+    { type: "product", handle: "chair" },
+  );
+  assert.equal(
+    getAgentMarkdownPage(
+      new Request(product + "?isDesignMode=true"),
+      "/products/chair",
+    ),
+    null,
+  );
+  assert.equal(
+    getAgentMarkdownPage(
+      new Request(product, { method: "POST" }),
+      "/products/chair",
+    ),
+    null,
+  );
+  assert.equal(
+    getAgentMarkdownPage(
+      new Request(product + ".data"),
+      "/products/chair.data",
+    ),
+    null,
+  );
+  assert.equal(prefersAgentMarkdown("text/markdown"), true);
+  assert.equal(prefersAgentMarkdown("text/markdown;q=0, */*"), false);
+  assert.equal(prefersAgentMarkdown("text/html,text/markdown;q=0.5"), false);
+  assert.equal(prefersAgentMarkdown("text/*,text/markdown;q=0.5"), false);
+});
+
+test("Markdown waits for Hydrogen to redirect a variant ID before rendering the selected offer", async (t) => {
+  const pathname = "/fr-fr/products/chair";
+  const request = new Request(
+    `https://store.example${pathname}?variant=2&ref=campaign`,
+    {
+      headers: { Accept: "text/markdown" },
+    },
+  );
+  const makeStorefront = (incomingRequest: Request) =>
+    createRequestStorefront({
+      request: incomingRequest,
+      env: { PUBLIC_STORE_DOMAIN: "store.example" } as Env,
+      cache: new InMemoryCache(),
+      waitUntil: () => undefined,
+    });
+  const storefront = makeStorefront(request);
+  const lookup = t.mock.method(
+    storefront,
+    "graphql",
+    async (_query: unknown, { variables }: { variables: { id: string } }) => {
+      assert.equal(variables.id, "gid://shopify/ProductVariant/2");
+      return {
+        data: {
+          node: {
+            selectedOptions: [{ name: "Couleur", value: "Moss" }],
+            product: { handle: "chair" },
+          },
+        },
+      };
+    },
+  );
+  const dispatch = (
+    incomingRequest: Request,
+    client: ReturnType<typeof makeStorefront>,
+  ) =>
+    resolveAgentMarkdownResponse(
+      incomingRequest,
+      getAgentMarkdownPage(incomingRequest, "/products/chair"),
+      { storefront: client },
+      handleShopifyRoutes({
+        request: incomingRequest,
+        storefrontClient: client,
+        requestContext: client.requestContext,
+        routeTemplates,
+      }),
+    );
+  const redirect = await dispatch(request, storefront);
+  assert.equal(redirect?.status, 302);
+  assert.equal(lookup.mock.callCount(), 1);
+  const location = new URL(redirect.headers.get("location"));
+  assert.equal(location.pathname, pathname);
+  assert.equal(location.searchParams.get("variant"), null);
+  assert.equal(location.searchParams.get("Couleur"), "Moss");
+  assert.equal(location.searchParams.get("ref"), "campaign");
+
+  const nextRequest = new Request(location, { headers: request.headers });
+  const nextStorefront = makeStorefront(nextRequest);
+  t.mock.method(
+    nextStorefront,
+    "graphql",
+    async (
+      _query: unknown,
+      {
+        variables,
+      }: { variables: { selectedOptions: { name: string; value: string }[] } },
+    ) => {
+      assert.ok(
+        variables.selectedOptions.some(
+          ({ name, value }) => name === "Couleur" && value === "Moss",
+        ),
+      );
+      return {
+        data: {
+          shop: { refundPolicy: null },
+          product: {
+            handle: "chair",
+            title: "Chair",
+            selectedOrFirstAvailableVariant: {
+              title: "Moss",
+              price: { amount: "249.00", currencyCode: "EUR" },
+              availableForSale: false,
+            },
+          },
+        },
+      };
+    },
+  );
+  const markdown = await dispatch(nextRequest, nextStorefront);
+  assert.equal(markdown?.status, 200);
+  assert.match(markdown.headers.get("content-type"), /^text\/markdown/);
+  const body = await markdown.text();
+  assert.match(body, /^- Variant: Moss$/m);
+  assert.match(body, /^- Price: 249\.00 EUR$/m);
+  assert.match(body, /^- Availability: Out of stock$/m);
+});
+
+test("organization publishes only the localized store-wide refund policy link", () => {
+  const shop = {
+    id: "gid://shopify/Shop/1",
+    name: "Merchant",
+    description: "Store description",
+    primaryDomain: { url: "https://store.example" },
+    brand: null,
+  };
+  const url = "https://store.example/fr-fr/products/chair?ref=campaign";
+  const withPolicy = seoPayload.root({
+    shop,
+    refundPolicyHandle: "refund-policy",
+    url,
+  });
+  const withoutPolicy = seoPayload.root({ shop, url });
+  const organization = withPolicy.jsonLd;
+  assert.ok(
+    organization &&
+      "@type" in organization &&
+      organization["@type"] === "Organization",
+  );
+  assert.deepEqual(organization.hasMerchantReturnPolicy, {
+    "@type": "MerchantReturnPolicy",
+    merchantReturnLink: "https://store.example/fr-fr/policies/refund-policy",
+  });
+  const organizationWithoutPolicy = withoutPolicy.jsonLd;
+  assert.ok(
+    organizationWithoutPolicy &&
+      "@type" in organizationWithoutPolicy &&
+      organizationWithoutPolicy["@type"] === "Organization",
+  );
+  assert.equal(organizationWithoutPolicy.hasMerchantReturnPolicy, undefined);
+});
+
+test("product structured data emits Schema.org option properties and keeps custom options", () => {
+  const makeVariant = (id: string, color: string) => ({
+    id,
+    title: color,
+    selectedOptions: [
+      { name: "Couleur", value: color },
+      { name: "Taille", value: "Standard" },
+      { name: "Frame finish", value: "Matte" },
+    ],
+    availableForSale: color === "Amber",
+    price: { amount: "249.00", currencyCode: "EUR" as const },
+    image: null,
+    sku: color === "Amber" ? "CHAIR-AMBER" : null,
+    barcode: color === "Amber" ? "4006381333931" : null,
+  });
+  const data = seoPayload.product({
+    product: {
+      id: "gid://shopify/Product/1",
+      title: "Chair",
+      description: "A chair",
+      featuredImage: { url: "https://cdn.example/chair.jpg" },
+      adjacentVariants: [],
+    } as NonNullable<ProductQuery["product"]>,
+    seoVariants: [makeVariant("1", "Amber"), makeVariant("2", "Moss")],
+    url: "https://store.example/fr-fr/products/chair?Color=Moss&utm_source=email",
+  });
+  const schema = JSON.parse(JSON.stringify(data.jsonLd))[1];
+  assert.equal(schema["@type"], "ProductGroup");
+  assert.equal(schema.productGroupID, "gid://shopify/Product/1");
+  assert.deepEqual(schema.variesBy, ["https://schema.org/color"]);
+  assert.equal(schema.hasVariant[0].color, "Amber");
+  assert.equal(schema.hasVariant[1].size, "Standard");
+  assert.deepEqual(schema.hasVariant[1].additionalProperty, [
+    { "@type": "PropertyValue", name: "Frame finish", value: "Matte" },
+  ]);
+  assert.equal(schema.hasVariant[0].gtin, "4006381333931");
+  assert.equal(schema.hasVariant[0].sku, "CHAIR-AMBER");
+  assert.equal(schema.hasVariant[1].sku, undefined);
+  assert.equal(schema.hasVariant[1].gtin, undefined);
+  assert.equal(
+    schema.hasVariant[0].offers.availability,
+    "https://schema.org/InStock",
+  );
+  assert.equal(
+    schema.hasVariant[1].offers.availability,
+    "https://schema.org/OutOfStock",
+  );
+  assert.equal(schema.hasVariant[1].offers.priceCurrency, "EUR");
+  assert.equal(
+    schema.hasVariant[1].offers.url,
+    "https://store.example/fr-fr/products/chair?Couleur=Moss&Taille=Standard&Frame+finish=Matte",
+  );
+  assert.ok(
+    schema.hasVariant.every(
+      ({ offers }) => !Object.hasOwn(offers, "hasMerchantReturnPolicy"),
+    ),
+  );
+});
+
+test("product SEO variants follow cursors past 250 and deduplicate items", async (t) => {
+  const storefront = createRequestStorefront({
+    request: new Request("https://store.example/fr-fr/products/chair"),
+    env: { PUBLIC_STORE_DOMAIN: "store.example" } as Env,
+    cache: new InMemoryCache(),
+    waitUntil: () => undefined,
+  });
+  const graphql = t.mock.method(
+    storefront,
+    "graphql",
+    async (
+      _query: unknown,
+      { variables }: { variables: { handle: string; after: string | null } },
+    ) => {
+      assert.equal(variables.handle, "chair");
+      const lastPage = variables.after === "cursor-250";
+      assert.equal(variables.after, lastPage ? "cursor-250" : null);
+      return {
+        data: {
+          product: {
+            variants: {
+              nodes: lastPage
+                ? [{ id: "250" }, { id: "251" }]
+                : Array.from({ length: 250 }, (_, index) => ({
+                    id: String(index + 1),
+                  })),
+              pageInfo: {
+                hasNextPage: !lastPage,
+                endCursor: lastPage ? "cursor-251" : "cursor-250",
+              },
+            },
+          },
+        },
+      };
+    },
+  );
+
+  const variants = await loadProductSeoVariants(storefront, "chair");
+  assert.equal(graphql.mock.callCount(), 2);
+  assert.equal(variants?.length, 251);
+  assert.equal(variants?.at(-1)?.id, "251");
+});
+
+test("product SEO variants fall back when a later page fails or repeats its cursor", async (t) => {
+  const storefront = createRequestStorefront({
+    request: new Request("https://store.example/products/chair"),
+    env: { PUBLIC_STORE_DOMAIN: "store.example" } as Env,
+    cache: new InMemoryCache(),
+    waitUntil: () => undefined,
+  });
+  const page = {
+    data: {
+      product: {
+        variants: {
+          nodes: [{ id: "1" }],
+          pageInfo: { hasNextPage: true, endCursor: "same-cursor" },
+        },
+      },
+    },
+  };
+  let failNextPage = false;
+  const graphql = t.mock.method(
+    storefront,
+    "graphql",
+    async (
+      _query: unknown,
+      { variables }: { variables: { after: string | null } },
+    ) =>
+      failNextPage && variables.after
+        ? { data: null, errors: [{ message: "Failed to load next page" }] }
+        : page,
+  );
+  assert.equal(await loadProductSeoVariants(storefront, "chair"), undefined);
+  assert.equal(graphql.mock.callCount(), 2);
+
+  failNextPage = true;
+  assert.equal(await loadProductSeoVariants(storefront, "chair"), undefined);
+  assert.equal(graphql.mock.callCount(), 4);
 });
 
 test("social cards keep route type and skip unsupported image URLs", () => {

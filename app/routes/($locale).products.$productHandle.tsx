@@ -7,6 +7,7 @@ import type {
 } from "react-router";
 import { data, useLoaderData, useNavigate } from "react-router";
 import invariant from "tiny-invariant";
+import { loadProductSeoVariants } from "~/.server/product-seo-variants";
 import {
   getAdjacentAndFirstAvailableVariants,
   ProductProvider,
@@ -42,17 +43,19 @@ export async function loader({ params, request, context }: LoaderFunctionArgs) {
 
   const { storefront, weaverse } = context;
   const selectedOptions = getSelectedProductOptions(request);
-  const [{ shop, product }, weaverseData, productReviews] = await Promise.all([
-    storefront
-      .graphql(PRODUCT_QUERY, {
-        variables: { handle, selectedOptions },
-        cache: CACHE_DEFAULT,
-      })
-      .then(unwrapStorefront),
-    weaverse.loadPage({ type: "PRODUCT", handle }),
-    getJudgeMeProductReviews({ context, handle }),
-    // Add other queries here, so that they are loaded in parallel
-  ]);
+  const [{ shop, product }, weaverseData, productReviews, seoVariants] =
+    await Promise.all([
+      storefront
+        .graphql(PRODUCT_QUERY, {
+          variables: { handle, selectedOptions },
+          cache: CACHE_DEFAULT,
+        })
+        .then(unwrapStorefront),
+      weaverse.loadPage({ type: "PRODUCT", handle }),
+      getJudgeMeProductReviews({ context, handle }),
+      loadProductSeoVariants(storefront, handle),
+      // Add other queries here, so that they are loaded in parallel
+    ]);
 
   if (!product?.id) {
     throw new Response("product", { status: 404 });
@@ -72,7 +75,11 @@ export async function loader({ params, request, context }: LoaderFunctionArgs) {
     weaverseData,
     productReviews,
     storeDomain: shop.primaryDomain.url,
-    seo: seoPayload.product({ product, url: request.url }),
+    seo: seoPayload.product({
+      product,
+      seoVariants,
+      url: request.url,
+    }),
     recommended,
     selectedOptions,
   };

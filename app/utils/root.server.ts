@@ -53,7 +53,11 @@ export async function loadCriticalData({
   ]);
   const weaverseTheme = sanitizeFooterTheme(rawWeaverseTheme);
 
-  const seo = seoPayload.root({ shop: layout.shop, url: request.url });
+  const seo = seoPayload.root({
+    shop: layout.shop,
+    refundPolicyHandle: layout.shop.refundPolicy?.handle,
+    url: request.url,
+  });
 
   const { storefront, env, localization } = context;
   return {
@@ -498,6 +502,7 @@ export const LAYOUT_QUERY = gql(
   `query layout($language: LanguageCode, $headerMenuHandle: String!, $footerMenuHandle: String!) @inContext(language: $language) {
   shop {
     ...Shop
+    refundPolicy { handle }
   }
   headerMenu: menu(handle: $headerMenuHandle) {
     ...Menu
