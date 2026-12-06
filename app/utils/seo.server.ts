@@ -7,17 +7,29 @@ import type {
   Product,
   ShopPolicy,
 } from "@shopify/hydrogen/storefront-api-types";
-import type { BreadcrumbList, CollectionPage, Offer } from "schema-dts";
+import type {
+  BreadcrumbList,
+  CollectionPage,
+  Product as ProductSchema,
+  ProductGroup,
+} from "schema-dts";
 import type { ProductQuery, ShopFragment } from "~/graphql/storefront-types";
+import type { ProductSeoVariantsQuery } from "~/graphql/queries";
+import { getLocaleSegment } from "~/utils/locale";
 import type { SeoConfig } from "~/utils/seo-meta";
 
 function root({
   shop,
+  refundPolicyHandle,
   url,
 }: {
   shop: ShopFragment;
+  refundPolicyHandle?: string;
   url: Request["url"];
 }): SeoConfig {
+  const requestUrl = new URL(url);
+  const locale = getLocaleSegment(requestUrl.pathname);
+  const localePath = locale ? `/${locale}` : "";
   return {
     title: shop?.name,
     siteName: shop?.name,
@@ -34,6 +46,15 @@ function root({
       "@type": "Organization",
       name: shop.name,
       logo: shop.brand?.logo?.image?.url,
+      hasMerchantReturnPolicy: refundPolicyHandle
+        ? {
+            "@type": "MerchantReturnPolicy",
+            merchantReturnLink: new URL(
+              `${localePath}/policies/${encodeURIComponent(refundPolicyHandle)}`,
+              requestUrl,
+            ).href,
+          }
+        : undefined,
       sameAs: [
         "https://twitter.com/weaverseio",
         "https://facebook.com/weaverse",
@@ -67,58 +88,162 @@ function home({ shop }: { shop?: Pick<ShopFragment, "name"> }): SeoConfig {
   };
 }
 
+type SeoVariants = NonNullable<
+  ProductSeoVariantsQuery["product"]
+>["variants"]["nodes"];
+
+function getSchemaVariantProperty(optionName: string) {
+  switch (optionName.trim().toLowerCase()) {
+    case "color":
+    case "colour":
+    case "couleur":
+      return "color";
+    case "size":
+    case "taille":
+    case "tamaño":
+    case "talla":
+      return "size";
+    case "material":
+    case "matériau":
+    case "matière":
+      return "material";
+    case "pattern":
+    case "motif":
+    case "patrón":
+      return "pattern";
+    default:
+      return undefined;
+  }
+}
+
+function getGtin(barcode?: string | null) {
+  const value = barcode?.trim();
+  if (!value || !/^(?:\d{8}|\d{12,14})$/.test(value) || /^0+$/.test(value)) {
+    return undefined;
+  }
+
+  const digits = Array.from(value, Number).reverse();
+  const sum = digits.reduce(
+    (total, digit, index) => total + digit * (index % 2 === 0 ? 1 : 3),
+    0,
+  );
+  return sum % 10 === 0 ? value : undefined;
+}
+
 function productJsonLd({
   product: productData,
-  selectedVariant,
+  seoVariants,
   url,
 }: {
-  product: ProductQuery["product"];
-  selectedVariant: ProductQuery["product"]["selectedOrFirstAvailableVariant"];
-  url: Request["url"];
+  product: NonNullable<ProductQuery["product"]>;
+  seoVariants?: SeoVariants;
+  url: string;
 }): SeoConfig["jsonLd"] {
-  const origin = new URL(url).origin;
+  const pageUrl = new URL(url);
+  pageUrl.search = "";
+  pageUrl.hash = "";
+  const locale = getLocaleSegment(pageUrl.pathname);
+  const localePath = locale ? `/${locale}` : "";
+  const groupId = productData.id;
   const description = truncate(
-    productData?.seo?.description ?? productData?.description,
+    productData.seo?.description || productData.description,
   );
+  const image =
+    productData.featuredImage?.url ??
+    productData.selectedOrFirstAvailableVariant?.image?.url;
+  const brand = productData.vendor
+    ? { "@type": "Brand" as const, name: productData.vendor }
+    : undefined;
+  const selected = productData.selectedOrFirstAvailableVariant;
+  const fallbackVariants = selected
+    ? [selected, ...productData.adjacentVariants]
+    : productData.adjacentVariants;
+  const variants: (SeoVariants[number] | NonNullable<typeof selected>)[] =
+    seoVariants?.length
+      ? seoVariants
+      : Array.from(
+          new Map(
+            fallbackVariants.map((variant) => [variant.id, variant]),
+          ).values(),
+        );
+  const isGroup = variants.length > 1;
+  const variantDimensions = new Map<string, Set<string>>();
 
-  // Create offers array from adjacent variants
-  const offers: Offer[] = [];
-  if (productData?.adjacentVariants) {
-    for (const variant of productData.adjacentVariants) {
-      const variantUrl = new URL(url);
-      for (const option of variant.selectedOptions) {
-        variantUrl.searchParams.set(option.name, option.value);
+  const variantSchema = (variant: (typeof variants)[number]): ProductSchema => {
+    const variantUrl = new URL(pageUrl);
+    const properties: Pick<
+      ProductSchema,
+      "color" | "size" | "material" | "pattern"
+    > = {};
+    const customOptions: {
+      "@type": "PropertyValue";
+      name: string;
+      value: string;
+    }[] = [];
+    for (const { name, value } of variant.selectedOptions) {
+      variantUrl.searchParams.set(name, value);
+      if (isGroup) {
+        const property = getSchemaVariantProperty(name);
+        if (property) {
+          properties[property] = value;
+          const values = variantDimensions.get(property) ?? new Set<string>();
+          values.add(value);
+          variantDimensions.set(property, values);
+        } else {
+          customOptions.push({ "@type": "PropertyValue", name, value });
+        }
       }
-      const availability = variant.availableForSale
-        ? "https://schema.org/InStock"
-        : "https://schema.org/OutOfStock";
-
-      offers.push({
-        "@type": "Offer",
-        availability,
-        price: Number.parseFloat(variant.price.amount),
-        priceCurrency: variant.price.currencyCode,
-        sku: variant?.sku ?? "",
-        url: variantUrl.toString(),
-      });
     }
-  }
+    return {
+      "@type": "Product",
+      name: isGroup
+        ? `${productData.title} - ${variant.title}`
+        : productData.title,
+      description,
+      image: variant.image?.url || image,
+      brand,
+      sku: variant.sku?.trim() || undefined,
+      gtin: "barcode" in variant ? getGtin(variant.barcode) : undefined,
+      url: variantUrl.href,
+      inProductGroupWithID: isGroup ? groupId : undefined,
+      ...properties,
+      additionalProperty: customOptions.length ? customOptions : undefined,
+      offers: {
+        "@type": "Offer",
+        availability: variant.availableForSale
+          ? "https://schema.org/InStock"
+          : "https://schema.org/OutOfStock",
+        price: variant.price.amount,
+        priceCurrency: variant.price.currencyCode,
+        url: variantUrl.href,
+      },
+    };
+  };
 
-  // If no adjacent variants, add the selected variant
-  if (offers.length === 0 && selectedVariant) {
-    const availability = selectedVariant.availableForSale
-      ? "https://schema.org/InStock"
-      : "https://schema.org/OutOfStock";
-
-    offers.push({
-      "@type": "Offer",
-      availability,
-      price: Number.parseFloat(selectedVariant.price.amount),
-      priceCurrency: selectedVariant.price.currencyCode,
-      sku: selectedVariant?.sku ?? "",
-      url,
-    });
-  }
+  const variantProducts = variants.map(variantSchema);
+  const variesBy = Array.from(variantDimensions)
+    .filter(([, values]) => values.size > 1)
+    .map(([property]) => `https://schema.org/${property}`);
+  const productSchema: ProductSchema | ProductGroup = isGroup
+    ? {
+        "@type": "ProductGroup",
+        name: productData.title,
+        description,
+        image,
+        brand,
+        url: pageUrl.href,
+        productGroupID: groupId,
+        variesBy: variesBy.length ? variesBy : undefined,
+        hasVariant: variantProducts,
+      }
+    : (variantProducts[0] ?? {
+        "@type": "Product",
+        name: productData.title,
+        description,
+        image,
+        brand,
+        url: pageUrl.href,
+      });
 
   return [
     {
@@ -129,7 +254,7 @@ function productJsonLd({
           "@type": "ListItem",
           position: 1,
           name: "seo.products",
-          item: `${origin}/products`,
+          item: new URL(`${localePath}/products`, pageUrl).href,
         },
         {
           "@type": "ListItem",
@@ -138,28 +263,17 @@ function productJsonLd({
         },
       ],
     },
-    {
-      "@context": "https://schema.org",
-      "@type": "Product",
-      brand: {
-        "@type": "Brand",
-        name: productData.vendor,
-      },
-      description,
-      image: [selectedVariant?.image?.url ?? ""],
-      name: productData.title,
-      offers,
-      sku: selectedVariant?.sku ?? "",
-      url,
-    },
+    { "@context": "https://schema.org", ...productSchema },
   ];
 }
 
 function product({
   product: productData,
+  seoVariants,
   url,
 }: {
   product: ProductQuery["product"];
+  seoVariants?: SeoVariants;
   url: Request["url"];
 }): SeoConfig {
   const description = truncate(
@@ -172,7 +286,9 @@ function product({
     title: productData?.seo?.title ?? productData?.title,
     description,
     media: image ? { ...image, type: "image" } : undefined,
-    jsonLd: productJsonLd({ product: productData, selectedVariant, url }),
+    jsonLd: productData
+      ? productJsonLd({ product: productData, seoVariants, url })
+      : undefined,
   };
 }
 
