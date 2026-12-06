@@ -18,6 +18,7 @@ declare global {
     PRIVATE_STOREFRONT_API_TOKEN?: string;
     PUBLIC_STOREFRONT_ID?: string;
     PUBLIC_CHECKOUT_DOMAIN?: string;
+    UCP_PROFILE_OXYGEN_ORIGIN?: string;
     SHOP_ID?: string;
     PUBLIC_CUSTOMER_ACCOUNT_API_CLIENT_ID?: string;
     // declare additional Env parameter use in the fetch handler and Remix loader context here

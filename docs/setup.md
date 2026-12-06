@@ -137,6 +137,7 @@ additional variables from the table below.
 | --- | --- | --- | --- | --- |
 | `SESSION_SECRET` | Yes | Private | `<random-64-character-hex-string>` | Signs Hydrogen session cookies. Generate independently for local, Preview, and Production. |
 | `PUBLIC_STORE_DOMAIN` | Yes | Public identifier | `<store>.myshopify.com` | Shopify store domain from Hydrogen/Headless sales channel. Do not use a custom storefront domain here. |
+| `UCP_PROFILE_OXYGEN_ORIGIN` | No | Configuration | `https://<storefront>.o2.myshopify.dev` | On Cloudflare Workers, use the Oxygen production origin for the same Shopify store if direct UCP discovery requests to `PUBLIC_STORE_DOMAIN` are blocked. Affects only `GET` and `HEAD /.well-known/ucp`. |
 | `PUBLIC_STOREFRONT_API_TOKEN` | For the public client/fallback | Public token | `<public-storefront-token>` | Public Storefront API token created by Shopify. |
 | `PRIVATE_STOREFRONT_API_TOKEN` | Recommended in production | **Private** | `<private-storefront-token>` | Server-side Storefront API token. Oxygen normally provisions it. Never expose it in browser code. |
 | `WEAVERSE_PROJECT_ID` | Yes | Public identifier | `<weaverse-project-id>` | Weaverse Studio → Project settings, or the project URL/setup prompt. |
@@ -390,6 +391,19 @@ Custom CI must store the Oxygen deployment token as the protected secret
 not `.env.example`, browser code, or repository files.
 
 ## 10. Troubleshooting
+
+### UCP discovery returns 403 on Cloudflare Workers
+
+Test `GET` and `HEAD /.well-known/ucp` from a Worker preview. If the Shopify
+store domain returns HTML with status 403, check the public UCP endpoint on
+the Oxygen production URL linked to the same Shopify store. Confirm that
+the response is a UCP profile for that store before setting
+`UCP_PROFILE_OXYGEN_ORIGIN` in the Cloudflare environment. Leave the variable
+unset where the standard Hydrogen proxy works.
+
+After deployment, use `HEAD` to check the status and `GET` to check
+`ucp.version` and the advertised services. Shopify continues to generate and
+update the profile.
 
 ### `SESSION_SECRET environment variable is not set`
 
