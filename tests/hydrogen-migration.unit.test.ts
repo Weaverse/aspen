@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { type LoaderFunctionArgs, matchRoutes } from "react-router";
 import { cartHandlers } from "../app/.server/cart";
+import { loadProductSeoVariants } from "../app/.server/product-seo-variants";
 import {
   getAgentMarkdownPage,
   prefersAgentMarkdown,
@@ -217,11 +218,15 @@ test("agent Markdown is opt-in for public homepage and product document requests
   assert.equal(prefersAgentMarkdown("text/*,text/markdown;q=0.5"), false);
 });
 
-test("product structured data preserves real variants, prices, availability, and policy URLs", () => {
+test("product structured data emits Schema.org option properties and keeps custom options", () => {
   const makeVariant = (id: string, color: string) => ({
     id,
     title: color,
-    selectedOptions: [{ name: "Color", value: color }],
+    selectedOptions: [
+      { name: "Couleur", value: color },
+      { name: "Taille", value: "Standard" },
+      { name: "Frame finish", value: "Matte" },
+    ],
     availableForSale: color === "Amber",
     price: { amount: "249.00", currencyCode: "EUR" as const },
     image: null,
@@ -243,6 +248,12 @@ test("product structured data preserves real variants, prices, availability, and
   const schema = JSON.parse(JSON.stringify(data.jsonLd))[1];
   assert.equal(schema["@type"], "ProductGroup");
   assert.equal(schema.productGroupID, "gid://shopify/Product/1");
+  assert.deepEqual(schema.variesBy, ["https://schema.org/color"]);
+  assert.equal(schema.hasVariant[0].color, "Amber");
+  assert.equal(schema.hasVariant[1].size, "Standard");
+  assert.deepEqual(schema.hasVariant[1].additionalProperty, [
+    { "@type": "PropertyValue", name: "Frame finish", value: "Matte" },
+  ]);
   assert.equal(schema.hasVariant[0].gtin, "4006381333931");
   assert.equal(schema.hasVariant[0].sku, "CHAIR-AMBER");
   assert.equal(schema.hasVariant[1].sku, undefined);
@@ -258,12 +269,92 @@ test("product structured data preserves real variants, prices, availability, and
   assert.equal(schema.hasVariant[1].offers.priceCurrency, "EUR");
   assert.equal(
     schema.hasVariant[1].offers.url,
-    "https://store.example/fr-fr/products/chair?Color=Moss",
+    "https://store.example/fr-fr/products/chair?Couleur=Moss&Taille=Standard&Frame+finish=Matte",
   );
   assert.equal(
     schema.hasVariant[1].offers.hasMerchantReturnPolicy.merchantReturnLink,
     "https://store.example/fr-fr/policies/refund-policy",
   );
+});
+
+test("product SEO variants follow cursors past 250 and deduplicate items", async (t) => {
+  const storefront = createRequestStorefront({
+    request: new Request("https://store.example/fr-fr/products/chair"),
+    env: { PUBLIC_STORE_DOMAIN: "store.example" } as Env,
+    cache: new InMemoryCache(),
+    waitUntil: () => undefined,
+  });
+  const graphql = t.mock.method(
+    storefront,
+    "graphql",
+    async (
+      _query: unknown,
+      { variables }: { variables: { handle: string; after: string | null } },
+    ) => {
+      assert.equal(variables.handle, "chair");
+      const lastPage = variables.after === "cursor-250";
+      assert.equal(variables.after, lastPage ? "cursor-250" : null);
+      return {
+        data: {
+          product: {
+            variants: {
+              nodes: lastPage
+                ? [{ id: "250" }, { id: "251" }]
+                : Array.from({ length: 250 }, (_, index) => ({
+                    id: String(index + 1),
+                  })),
+              pageInfo: {
+                hasNextPage: !lastPage,
+                endCursor: lastPage ? "cursor-251" : "cursor-250",
+              },
+            },
+          },
+        },
+      };
+    },
+  );
+
+  const variants = await loadProductSeoVariants(storefront, "chair");
+  assert.equal(graphql.mock.callCount(), 2);
+  assert.equal(variants?.length, 251);
+  assert.equal(variants?.at(-1)?.id, "251");
+});
+
+test("product SEO variants fall back when a later page fails or repeats its cursor", async (t) => {
+  const storefront = createRequestStorefront({
+    request: new Request("https://store.example/products/chair"),
+    env: { PUBLIC_STORE_DOMAIN: "store.example" } as Env,
+    cache: new InMemoryCache(),
+    waitUntil: () => undefined,
+  });
+  const page = {
+    data: {
+      product: {
+        variants: {
+          nodes: [{ id: "1" }],
+          pageInfo: { hasNextPage: true, endCursor: "same-cursor" },
+        },
+      },
+    },
+  };
+  let failNextPage = false;
+  const graphql = t.mock.method(
+    storefront,
+    "graphql",
+    async (
+      _query: unknown,
+      { variables }: { variables: { after: string | null } },
+    ) =>
+      failNextPage && variables.after
+        ? { data: null, errors: [{ message: "Failed to load next page" }] }
+        : page,
+  );
+  assert.equal(await loadProductSeoVariants(storefront, "chair"), undefined);
+  assert.equal(graphql.mock.callCount(), 2);
+
+  failNextPage = true;
+  assert.equal(await loadProductSeoVariants(storefront, "chair"), undefined);
+  assert.equal(graphql.mock.callCount(), 4);
 });
 
 test("social cards keep route type and skip unsupported image URLs", () => {

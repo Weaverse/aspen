@@ -79,6 +79,30 @@ type SeoVariants = NonNullable<
   ProductSeoVariantsQuery["product"]
 >["variants"]["nodes"];
 
+function getSchemaVariantProperty(optionName: string) {
+  switch (optionName.trim().toLowerCase()) {
+    case "color":
+    case "colour":
+    case "couleur":
+      return "color";
+    case "size":
+    case "taille":
+    case "tamaño":
+    case "talla":
+      return "size";
+    case "material":
+    case "matériau":
+    case "matière":
+      return "material";
+    case "pattern":
+    case "motif":
+    case "patrón":
+      return "pattern";
+    default:
+      return undefined;
+  }
+}
+
 function getGtin(barcode?: string | null) {
   const value = barcode?.trim();
   if (!value || !/^(?:\d{8}|\d{12,14})$/.test(value) || /^0+$/.test(value)) {
@@ -142,11 +166,32 @@ function productJsonLd({
           ).values(),
         );
   const isGroup = variants.length > 1;
+  const variantDimensions = new Map<string, Set<string>>();
 
   const variantSchema = (variant: (typeof variants)[number]): ProductSchema => {
     const variantUrl = new URL(pageUrl);
+    const properties: Pick<
+      ProductSchema,
+      "color" | "size" | "material" | "pattern"
+    > = {};
+    const customOptions: {
+      "@type": "PropertyValue";
+      name: string;
+      value: string;
+    }[] = [];
     for (const { name, value } of variant.selectedOptions) {
       variantUrl.searchParams.set(name, value);
+      if (isGroup) {
+        const property = getSchemaVariantProperty(name);
+        if (property) {
+          properties[property] = value;
+          const values = variantDimensions.get(property) ?? new Set<string>();
+          values.add(value);
+          variantDimensions.set(property, values);
+        } else {
+          customOptions.push({ "@type": "PropertyValue", name, value });
+        }
+      }
     }
     return {
       "@type": "Product",
@@ -159,14 +204,9 @@ function productJsonLd({
       sku: variant.sku?.trim() || undefined,
       gtin: "barcode" in variant ? getGtin(variant.barcode) : undefined,
       url: variantUrl.href,
-      ...(isGroup && {
-        inProductGroupWithID: groupId,
-        additionalProperty: variant.selectedOptions.map(({ name, value }) => ({
-          "@type": "PropertyValue" as const,
-          name,
-          value,
-        })),
-      }),
+      inProductGroupWithID: isGroup ? groupId : undefined,
+      ...properties,
+      additionalProperty: customOptions.length ? customOptions : undefined,
       offers: {
         "@type": "Offer",
         availability: variant.availableForSale
@@ -180,6 +220,10 @@ function productJsonLd({
     };
   };
 
+  const variantProducts = variants.map(variantSchema);
+  const variesBy = Array.from(variantDimensions)
+    .filter(([, values]) => values.size > 1)
+    .map(([property]) => `https://schema.org/${property}`);
   const productSchema: ProductSchema | ProductGroup = isGroup
     ? {
         "@type": "ProductGroup",
@@ -189,25 +233,17 @@ function productJsonLd({
         brand,
         url: pageUrl.href,
         productGroupID: groupId,
-        variesBy: Array.from(
-          new Set(
-            variants.flatMap(({ selectedOptions }) =>
-              selectedOptions.map(({ name }) => name),
-            ),
-          ),
-        ),
-        hasVariant: variants.map(variantSchema),
+        variesBy: variesBy.length ? variesBy : undefined,
+        hasVariant: variantProducts,
       }
-    : variants[0]
-      ? variantSchema(variants[0])
-      : {
-          "@type": "Product",
-          name: productData.title,
-          description,
-          image,
-          brand,
-          url: pageUrl.href,
-        };
+    : (variantProducts[0] ?? {
+        "@type": "Product",
+        name: productData.title,
+        description,
+        image,
+        brand,
+        url: pageUrl.href,
+      });
 
   return [
     {

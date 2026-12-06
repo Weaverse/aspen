@@ -7,13 +7,14 @@ import type {
 } from "react-router";
 import { data, useLoaderData, useNavigate } from "react-router";
 import invariant from "tiny-invariant";
+import { loadProductSeoVariants } from "~/.server/product-seo-variants";
 import {
   getAdjacentAndFirstAvailableVariants,
   ProductProvider,
   useSelectedVariant,
 } from "~/components/product/product-form";
 import { Analytics } from "~/components/root/analytics";
-import { PRODUCT_QUERY, PRODUCT_SEO_VARIANTS_QUERY } from "~/graphql/queries";
+import { PRODUCT_QUERY } from "~/graphql/queries";
 import type { ProductQuery } from "~/graphql/storefront-types";
 import { CACHE_DEFAULT, routeHeaders } from "~/utils/cache";
 import {
@@ -52,13 +53,7 @@ export async function loader({ params, request, context }: LoaderFunctionArgs) {
         .then(unwrapStorefront),
       weaverse.loadPage({ type: "PRODUCT", handle }),
       getJudgeMeProductReviews({ context, handle }),
-      storefront
-        .graphql(PRODUCT_SEO_VARIANTS_QUERY, {
-          variables: { handle },
-          cache: CACHE_DEFAULT,
-        })
-        .then((result) => result.data?.product?.variants.nodes)
-        .catch(() => undefined),
+      loadProductSeoVariants(storefront, handle),
       // Add other queries here, so that they are loaded in parallel
     ]);
 

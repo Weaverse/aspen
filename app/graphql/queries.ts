@@ -251,9 +251,10 @@ fragment ProductVariant on ProductVariant {
 }`);
 
 export const PRODUCT_SEO_VARIANTS_QUERY =
-  gql(`query ProductSeoVariants($country: CountryCode, $language: LanguageCode, $handle: String!) @inContext(country: $country, language: $language) {
+  gql(`query ProductSeoVariants($country: CountryCode, $language: LanguageCode, $handle: String!, $after: String) @inContext(country: $country, language: $language) {
   product(handle: $handle) {
-    variants(first: 250) {
+    variants(first: 250, after: $after) {
+      pageInfo { hasNextPage endCursor }
       nodes {
         id
         availableForSale
