@@ -1,4 +1,4 @@
-import { ShopifyScripts } from "@shopify/hydrogen/react";
+import { StorefrontScripts } from "~/components/root/storefront-scripts";
 import { useNavigate } from "react-router";
 import { CartLibrarySync } from "~/components/cart/cart-library-sync";
 import { CartProvider } from "~/components/cart/cart-store";
@@ -192,7 +192,7 @@ function RootLayout({ children }: { children?: React.ReactNode }) {
         <meta charSet="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         {data && (
-          <ShopifyScripts
+          <StorefrontScripts
             nonce={nonce}
             shop={data.shopifyScripts.shop}
             i18n={data.shopifyScripts.i18n}
