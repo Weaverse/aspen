@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Wishlists and saved items
+
+- Added optional Themivo Wishlist & Alerts integration for guest and customer
+  wishlists, multiple lists, sharing, and Save for later. See the
+  [Themivo setup guide](docs/integrations.md#themivo-wishlist--alerts--optional).
+
+### Storefront discovery
+
+- Added `/llms.txt` to point shopping agents to storefront resources, including
+  the sitemap, UCP profile, and published policies where available.
+- Improved product and variant structured data so search engines and shopping
+  agents can read prices, availability, and product options more accurately.
+
 ### Hydrogen 2026.10 and Weaverse v6
 
 - Updated the storefront foundation to Hydrogen 2026.10 and Weaverse v6 while
