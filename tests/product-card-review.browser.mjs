@@ -24,9 +24,11 @@ const bundle = await build({
       import { createRoot } from "react-dom/client";
       import { createMemoryRouter, RouterProvider } from "react-router";
       import { ProductCard } from "./app/components/product/product-card";
+      import { CartBestSellers } from "./app/components/cart/cart-best-sellers";
       import { ArrowButton } from "./app/components/arrow-button";
       import { TooltipProvider } from "./app/components/tooltip";
       import { WishlistProvider } from "./app/components/wishlist/wishlist-provider";
+      import { WishlistSuggestions } from "./app/components/wishlist/themivo-wishlist";
       import { CaretLeft } from "@phosphor-icons/react";
       import ProductItems from "./app/sections/featured-products/product-items";
       import FeaturedProducts from "./app/sections/featured-products";
@@ -38,7 +40,7 @@ const bundle = await build({
       const first = variant("Red", primary);
       const second = variant("Blue", secondary);
       const product = {
-        id: "product", title: "Fixture product", handle: "fixture-product", vendor: "Fixture",
+        id: "gid://shopify/Product/123", title: "Fixture product", handle: "fixture-product", vendor: "Fixture",
         images: { nodes: [primary, secondary] },
         priceRange: { minVariantPrice: money, maxVariantPrice: money },
         compareAtPriceRange: { minVariantPrice: money, maxVariantPrice: money },
@@ -48,9 +50,13 @@ const bundle = await build({
           { name: "Blue", swatch: { color: "#0000FF" }, firstSelectableVariant: second },
         ] }], tags: [], badges: [{ key: "best_seller", value: "true" }], publishedAt: "2025-01-01",
       };
-      window.start = ({ layout, settings = {}, mobileLayout = false, arrowsShape = "rounded-sm", arrowsColor = "secondary", arrowsIcon = "auto" } = {}) => {
+      window.start = ({ layout, settings = {}, mobileLayout = false, arrowsShape = "rounded-sm", arrowsColor = "secondary", arrowsIcon = "auto", wishlistSuggestions = false, cartRecommendationsLayout } = {}) => {
         window.fixtureSettings = { pcardImageRatio: "1/1", pcardShowOptionValues: true, pcardOptionToShow: "Color", pcardShowImageOnHover: true, ...settings };
-        const element = layout
+        const element = wishlistSuggestions
+          ? React.createElement(WishlistSuggestions, { products: [product] })
+          : cartRecommendationsLayout
+          ? React.createElement(CartBestSellers, { count: 1, heading: "cart.shopBestSellers", layout: cartRecommendationsLayout, sortKey: "BEST_SELLING", suppliedProducts: [product] })
+          : layout
           ? React.createElement(FeaturedProducts, { layout }, React.createElement(ProductItems, { loaderData: { products: [0,1,2,3,4].map(i => ({ ...product, id: "product-"+i })) }, productsToShow: 5, slidesPerView: 3, arrowsShape, arrowsColor, ...(arrowsIcon === "omitted" ? {} : { arrowsIcon }) }))
           : React.createElement("div", { style: { width: 320 } }, React.createElement(ProductCard, { product, mobileLayout }), React.createElement(ArrowButton, { tone: "neutral", "aria-label": "Recommendation previous" }, React.createElement(CaretLeft)));
         const router = createMemoryRouter([{ id: "root", path: "*", element: React.createElement(WishlistProvider, { initialWishlist: { authenticated: false, productIds: [] } }, React.createElement(TooltipProvider, null, element)) }]);
@@ -131,6 +137,34 @@ const css =
   ) + bundle.outputFiles.find((file) => file.path.endsWith(".css")).text;
 const browser = await chromium.launch();
 test.after(() => browser.close());
+
+test("Wishlist and Cart bestseller images align with the section heading on mobile and tablet", async () => {
+  for (const width of [390, 834]) {
+    for (const options of [
+      {
+        wishlistSuggestions: true,
+        settings: { pcardWishlistAppearance: "themivo" },
+      },
+      { cartRecommendationsLayout: "drawer" },
+      { cartRecommendationsLayout: "page" },
+    ]) {
+      const page = await render(width, options);
+      try {
+        const heading = await page
+          .getByRole("heading", { name: "cart.shopBestSellers" })
+          .boundingBox();
+        const image = await page
+          .locator("[data-product-card-image-frame]")
+          .first()
+          .boundingBox();
+        assert.ok(heading && image);
+        expect(image.x).toBeCloseTo(heading.x);
+      } finally {
+        await page.close();
+      }
+    }
+  }
+});
 
 async function render(width, options = {}) {
   const page = await browser.newPage({ viewport: { width, height: 1200 } });

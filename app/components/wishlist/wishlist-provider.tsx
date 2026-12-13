@@ -38,7 +38,7 @@ export function WishlistProvider({
   children: React.ReactNode;
   initialWishlist: Promise<WishlistApiResponse> | WishlistApiResponse;
 }) {
-  const t = useThemivoTranslation();
+  const t = useThemivoTranslation({ respectAppearance: false });
   const root = useRouteLoaderData<RootLoader>("root");
   const guestEnabled = root?.themivoAppearance?.guestWishlist !== false;
   const toastPosition = root?.themivoScriptShop

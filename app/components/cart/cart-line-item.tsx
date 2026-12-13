@@ -28,16 +28,21 @@ const cartCodeBadgeClassName =
 
 export function CartLineItem({
   line,
+  members,
   layout,
   discountCodes,
 }: {
   line: CartLine;
+  members?: CartLine[];
   layout: CartLayout;
   discountCodes: CartApiQueryFragment["discountCodes"];
 }) {
   const { t } = useTranslation();
   const isSaving = useSavedCartTransferPending(
-    (form) => form.get("intent") === "save" && form.get("lineId") === line?.id,
+    (form) =>
+      form.get("intent") === "save" &&
+      (form.get("lineId") === line?.id ||
+        form.get("variantId") === line?.merchandise.id),
   );
 
   if (!line?.id) {
@@ -45,6 +50,8 @@ export function CartLineItem({
   }
 
   const { id, quantity, merchandise, isOptimistic } = line;
+  const memberIds = members?.map((member) => member.id);
+  const actionPending = isSaving || Boolean(members && isOptimistic);
 
   if (typeof quantity === "undefined" || !merchandise?.product) {
     return null;
@@ -126,10 +133,11 @@ export function CartLineItem({
                 </div>
                 <ItemRemoveButton
                   lineId={id}
+                  memberIds={memberIds}
                   productTitle={product?.title || title}
                   className="h-4 w-4"
                   layout={layout}
-                  disabled={isSaving}
+                  disabled={actionPending}
                 />
               </div>
 
@@ -139,6 +147,7 @@ export function CartLineItem({
                 </div>
                 <SaveCartLineForLater
                   line={line}
+                  grouped={Boolean(members)}
                   className="min-w-0 flex-1 items-end text-right"
                 />
               </div>
@@ -154,7 +163,11 @@ export function CartLineItem({
 
               {/* Quantity and Pricing */}
               <div className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-1">
-                <CartLineQuantityAdjust line={line} disabled={isSaving} />
+                <CartLineQuantityAdjust
+                  line={line}
+                  members={members}
+                  disabled={actionPending}
+                />
                 <div className="justify-self-end text-right font-semibold max-lg:text-sm max-lg:leading-(--body-base-line-height) max-lg:tracking-[0.02em]">
                   <CartLinePrice
                     line={line}
@@ -197,7 +210,11 @@ export function CartLineItem({
             </div>
             <div className="flex flex-col items-start gap-4 max-md:mt-auto max-md:gap-2">
               <div className="flex w-full flex-wrap items-center gap-2 max-md:h-7.5 max-md:flex-nowrap">
-                <CartLineQuantityAdjust line={line} disabled={isSaving} />
+                <CartLineQuantityAdjust
+                  line={line}
+                  members={members}
+                  disabled={actionPending}
+                />
                 <CartLinePrice
                   line={line}
                   amountType="total"
@@ -209,13 +226,15 @@ export function CartLineItem({
               <div className="flex w-full items-baseline justify-between gap-2">
                 <ItemRemoveButton
                   lineId={id}
+                  memberIds={memberIds}
                   productTitle={product?.title || title}
                   className="shrink-0"
                   layout={layout}
-                  disabled={isSaving}
+                  disabled={actionPending}
                 />
                 <SaveCartLineForLater
                   line={line}
+                  grouped={Boolean(members)}
                   className="min-w-0 items-end text-right"
                 />
               </div>
@@ -313,12 +332,14 @@ export function CartLineDiscountBadges({
 
 export function ItemRemoveButton({
   lineId,
+  memberIds,
   productTitle,
   className,
   layout,
   disabled,
 }: {
   lineId: CartLine["id"];
+  memberIds?: string[];
   productTitle: string;
   className?: string;
   layout: CartLayout;
@@ -338,7 +359,9 @@ export function ItemRemoveButton({
       type="button"
       disabled={disabled || isPending || lineId.startsWith("optimistic-")}
       aria-label={t("cart.removeItem", { product: productTitle })}
-      onClick={() => useCartStore.getState().stageLineRemoval(lineId)}
+      onClick={() =>
+        useCartStore.getState().stageLineRemoval(lineId, memberIds)
+      }
     >
       {layout === "page" && <X className="h-4 w-4" />}
       {layout === "drawer" && (

@@ -1,6 +1,7 @@
 import type { I18nLocale } from "~/types/locale";
 
 export const PAGINATION_SIZE = 16;
+export const CART_DRAWER_BEST_SELLER_COUNT = 4;
 
 export const DEFAULT_LOCALE: I18nLocale = Object.freeze({
   label: "United States · English · USD",

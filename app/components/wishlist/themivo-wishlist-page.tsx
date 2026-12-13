@@ -1,14 +1,14 @@
 import {
   CaretDownIcon,
-  CheckIcon,
-  GridNineIcon,
+  CheckSquareIcon,
   HeartIcon,
-  ListIcon,
+  PencilIcon,
   PencilSimpleIcon,
   PlusIcon,
   ShareNetworkIcon,
   TrashIcon,
 } from "@phosphor-icons/react";
+import * as Dialog from "@radix-ui/react-dialog";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useFetcher, useRouteLoaderData } from "react-router";
 import {
@@ -16,13 +16,22 @@ import {
   variants,
   PRIMARY_ACTION_DESKTOP_HOVER,
 } from "~/components/button";
+import {
+  TransferCartItem,
+  useSavedCartTransferPending,
+} from "~/components/cart/cart-saved-for-later";
+import { canAddCartLines, useCartStore } from "~/components/cart/store";
 import Link from "~/components/link";
 import { AddToCartButton } from "~/components/product/add-to-cart-button";
 import { useLocale } from "~/hooks/use-locale";
 import { usePrefixPathWithLocale } from "~/hooks/use-prefix-path-with-locale";
-import { useThemivoTranslation } from "~/hooks/use-themivo-translation";
+import {
+  useThemivoTranslation,
+  useThemivoWishlistAppearance,
+} from "~/hooks/use-themivo-translation";
 import type { RootLoader } from "~/root";
 import type { action, loader } from "~/routes/($locale).wishlist";
+import { MEDIA_DESKTOP, MEDIA_MOBILE } from "~/utils/breakpoints";
 import { cn } from "~/utils/cn";
 import { customerAccountLoginPath } from "~/utils/customer-account";
 import { ListForm, WishlistSuggestions } from "./themivo-wishlist";
@@ -33,22 +42,75 @@ import {
 import {
   type Destination,
   DestinationMenu,
+  productsWithMultipleWishlistVariants,
   WishlistPageItem,
 } from "./themivo-wishlist-page-item";
+import { ThemivoWishlistPageLayout } from "./themivo-wishlist-page-layout";
 import {
+  wishlistBodyActionText,
   wishlistControl as control,
+  wishlistControlHeight,
   wishlistIconControl as iconControl,
+  wishlistPageColumns,
+  wishlistPageItems,
   wishlistSectionHeading as sectionHeading,
+  wishlistTextOpticalSize,
 } from "./themivo-wishlist-page-styles";
 import { useWishlistLayout } from "./use-wishlist-layout";
 import { WishlistEmptyImage } from "./wishlist-empty-image";
+import { WishlistLayoutSwitch } from "./wishlist-layout-switch";
 
 type Wishlist = Awaited<ReturnType<typeof loader>>;
 type Item = Wishlist["items"][number];
 
-const itemKey = ({ productId, variantId }: Item) => `${productId}:${variantId}`;
+const wishlistUnderlinedText =
+  "font-dm-sans font-normal not-italic underline decoration-solid decoration-auto underline-offset-auto [text-decoration-skip-ink:none] [text-underline-position:from-font]";
+const wishlistVisitLink = `${wishlistUnderlinedText} text-[1rem] leading-[1.6] tracking-[0.01em] text-body`;
+const wishlistSelectionAction = `${wishlistUnderlinedText} p-0 text-[0.875rem] leading-none tracking-[0.02em] text-(--btn-outline-text) uppercase`;
+const wishlistListPageSize = 8;
+const wishlistGridPageRows = 4;
 
-export function ThemivoWishlistPage({ wishlist }: { wishlist: Wishlist }) {
+function observePopupToolbarWrap(controls: HTMLDivElement | null) {
+  const toolbar = controls?.parentElement;
+  const summary = controls?.previousElementSibling;
+  if (!controls || !toolbar || !summary) {
+    return;
+  }
+  const updateAlignment = () =>
+    controls.toggleAttribute(
+      "data-wrapped",
+      controls.getBoundingClientRect().top >=
+        summary.getBoundingClientRect().bottom,
+    );
+  updateAlignment();
+  const observer = new ResizeObserver(updateAlignment);
+  observer.observe(toolbar);
+  observer.observe(summary);
+  observer.observe(controls);
+  return () => observer.disconnect();
+}
+
+const itemKey = ({ productId, variantId }: Item) => `${productId}:${variantId}`;
+const savedItemFields = ({ productId, variantId }: Item) => ({
+  productId,
+  variantId,
+});
+
+type WishlistOverlay = {
+  menuContainer: HTMLElement | null;
+  mode: "drawer" | "popup";
+  navigate: (href: string) => void;
+  onAdded: () => void;
+  pending: boolean;
+};
+
+export function ThemivoWishlistPage({
+  wishlist,
+  overlay,
+}: {
+  wishlist: Wishlist;
+  overlay?: WishlistOverlay;
+}) {
   const t = useThemivoTranslation();
   const savedEnabled = useSavedForLaterPage();
   const path = usePrefixPathWithLocale("/wishlist");
@@ -57,21 +119,30 @@ export function ThemivoWishlistPage({ wishlist }: { wishlist: Wishlist }) {
     intent: ListDialog;
     list: Wishlist["selected"];
   }>();
+  const listTabsRef = useRef<HTMLElement>(null);
+  const selectedId = wishlist.selected?.id;
+  const overlayMode = overlay?.mode;
+  useEffect(() => {
+    if (overlayMode) {
+      listTabsRef.current
+        ?.querySelector('[aria-current="page"]')
+        ?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+  }, [overlayMode, selectedId, wishlist.viewingSaved]);
   const defaultList =
     wishlist.lists.find((entry) => entry.isDefault) ?? wishlist.lists[0];
   const customLists = wishlist.lists.filter(({ id }) => id !== defaultList?.id);
   const showNew = appearance?.multipleLists !== false;
-  const selectedId = wishlist.selected?.id;
   const locale = useLocale();
   const returnQuery = wishlist.viewingSaved
     ? { view: "saved" }
     : selectedId && selectedId !== defaultList?.id
       ? { list: selectedId }
       : null;
-  const login = customerAccountLoginPath(
-    returnQuery ? `${path}?${new URLSearchParams(returnQuery)}` : path,
-    locale,
-  );
+  const currentListPath = returnQuery
+    ? `${path}?${new URLSearchParams(returnQuery)}`
+    : path;
+  const login = customerAccountLoginPath(currentListPath, locale);
   function openDialog(intent: ListDialog) {
     setDialog({
       intent,
@@ -116,8 +187,14 @@ export function ThemivoWishlistPage({ wishlist }: { wishlist: Wishlist }) {
   );
   const listTabs = (
     <nav
+      ref={listTabsRef}
       aria-label={t("wishlist.lists")}
-      className="order-2 flex flex-wrap items-center gap-3 lg:order-1"
+      className={cn(
+        "flex items-center gap-3",
+        overlay
+          ? "hidden-scroll mb-9 shrink-0 overflow-x-auto py-0.5"
+          : "order-2 flex-wrap lg:order-1",
+      )}
     >
       {tabs.map(({ id, name, count, to, active }) => (
         <Link
@@ -125,9 +202,26 @@ export function ThemivoWishlistPage({ wishlist }: { wishlist: Wishlist }) {
           to={to}
           variant={active ? "primary" : "outline"}
           aria-current={active ? "page" : undefined}
+          onClick={(event) => {
+            if (
+              overlay &&
+              event.button === 0 &&
+              !event.altKey &&
+              !event.ctrlKey &&
+              !event.metaKey &&
+              !event.shiftKey
+            ) {
+              event.preventDefault();
+              if (!active && !overlay.pending) {
+                overlay.navigate(to);
+              }
+            }
+          }}
           className={cn(
             control,
-            "max-w-full whitespace-normal",
+            overlay
+              ? "shrink-0 whitespace-nowrap"
+              : "max-w-full whitespace-normal",
             active && PRIMARY_ACTION_DESKTOP_HOVER,
           )}
         >
@@ -139,7 +233,8 @@ export function ThemivoWishlistPage({ wishlist }: { wishlist: Wishlist }) {
           <Button
             variant="outline"
             animate={false}
-            className={control}
+            className={cn(control, overlay && "shrink-0")}
+            disabled={overlay?.pending}
             onClick={() => openDialog("create")}
           >
             {newListLabel}
@@ -147,7 +242,10 @@ export function ThemivoWishlistPage({ wishlist }: { wishlist: Wishlist }) {
         ) : (
           <a
             href={login}
-            className={variants({ variant: "outline", className: control })}
+            className={variants({
+              variant: "outline",
+              className: cn(control, overlay && "shrink-0"),
+            })}
           >
             {newListLabel}
           </a>
@@ -155,53 +253,70 @@ export function ThemivoWishlistPage({ wishlist }: { wishlist: Wishlist }) {
     </nav>
   );
 
-  return (
-    <section
-      className="bg-background text-body"
-      aria-labelledby="wishlist-title"
-    >
-      <div
-        className={cn(
-          "mx-auto flex flex-col gap-12 px-5 pt-20 pb-30 md:px-8 lg:px-10",
-          wishlist.items.length ? "max-w-7xl" : "max-w-5xl",
-        )}
-      >
-        <header className="flex flex-col gap-3">
-          <h1
-            id="wishlist-title"
-            className="font-heading text-[2.75rem] leading-[1.1] tracking-[-0.03em] uppercase"
-          >
-            {t("wishlist.title")}
-          </h1>
-          <p className="text-(--color-text-light) text-sm tracking-[0.01em]">
-            {t("wishlist.pageDescription")}
-          </p>
-        </header>
-        {wishlist.error ? (
-          <p role="alert">{t(wishlist.error)}</p>
+  const contents = wishlist.error ? (
+    <div className="space-y-3">
+      <p role="alert">{t(wishlist.error)}</p>
+      {overlay &&
+        (wishlist.error === "wishlist.loginRequired" ? (
+          <a href={login} className="underline">
+            {t("wishlist.signIn")}
+          </a>
         ) : (
-          <WishlistContents
-            key={wishlist.viewingSaved ? "saved" : (selectedId ?? "default")}
-            wishlist={wishlist}
-            tabs={listTabs}
-            login={login}
-            onDialog={openDialog}
-          />
-        )}
-      </div>
-      {dialog && (
-        <WishlistListDialog
-          key={dialog.intent + (dialog.list?.id ?? "")}
-          intent={dialog.intent}
-          signedIn={wishlist.signedIn}
-          list={
-            wishlist.lists.find((item) => item.id === dialog.list?.id) ??
-            dialog.list
-          }
-          close={() => setDialog(undefined)}
-        />
-      )}
-    </section>
+          <Button
+            variant="outline"
+            animate={false}
+            disabled={overlay.pending}
+            onClick={() => overlay.navigate(currentListPath)}
+          >
+            {t("system.tryAgain")}
+          </Button>
+        ))}
+    </div>
+  ) : (
+    <WishlistContents
+      key={wishlist.viewingSaved ? "saved" : (selectedId ?? "default")}
+      wishlist={wishlist}
+      tabs={overlay ? null : listTabs}
+      login={login}
+      onDialog={openDialog}
+      overlay={overlay}
+      currentListPath={currentListPath}
+    />
+  );
+  const listDialog = dialog && (
+    <WishlistListDialog
+      key={dialog.intent + (dialog.list?.id ?? "")}
+      intent={dialog.intent}
+      signedIn={wishlist.signedIn}
+      list={
+        wishlist.lists.find((item) => item.id === dialog.list?.id) ??
+        dialog.list
+      }
+      close={() => setDialog(undefined)}
+      onNavigate={overlay?.navigate}
+    />
+  );
+
+  if (overlay) {
+    return (
+      <>
+        {!wishlist.error && listTabs}
+        {contents}
+        {listDialog}
+      </>
+    );
+  }
+
+  return (
+    <>
+      <ThemivoWishlistPageLayout
+        title={t("wishlist.title")}
+        description={t("wishlist.pageDescription")}
+      >
+        {contents}
+      </ThemivoWishlistPageLayout>
+      {listDialog}
+    </>
   );
 }
 
@@ -217,11 +332,15 @@ function WishlistContents({
   tabs,
   login,
   onDialog,
+  overlay,
+  currentListPath,
 }: {
   wishlist: Wishlist;
   tabs: ReactNode;
   login: string;
   onDialog: (intent: ListDialog) => void;
+  overlay?: WishlistOverlay;
+  currentListPath: string;
 }) {
   const t = useThemivoTranslation();
   const path = usePrefixPathWithLocale("/wishlist");
@@ -239,6 +358,26 @@ function WishlistContents({
     appearance?.wishlistLayout ?? "grid",
     allowLayoutSwitch,
   );
+  const overlayMode = overlay?.mode;
+  const usesVisiblePages = overlayMode !== "drawer";
+  const [visiblePages, setVisiblePages] = useState(1);
+  const [gridColumns, setGridColumns] = useState(2);
+  useEffect(() => {
+    if (!usesVisiblePages || layout !== "grid") {
+      return;
+    }
+    const mobile = window.matchMedia(MEDIA_MOBILE);
+    const desktop = window.matchMedia(MEDIA_DESKTOP);
+    const update = () =>
+      setGridColumns(desktop.matches ? 4 : mobile.matches ? 2 : 3);
+    update();
+    mobile.addEventListener("change", update);
+    desktop.addEventListener("change", update);
+    return () => {
+      mobile.removeEventListener("change", update);
+      desktop.removeEventListener("change", update);
+    };
+  }, [layout, usesVisiblePages]);
   const [selecting, setSelecting] = useState(false);
   const [keys, setKeys] = useState(new Set<string>());
   const [pageError, setPageError] = useState<string>();
@@ -250,6 +389,14 @@ function WishlistContents({
     ).values(),
   ];
   const cursor = (pages.at(-1) ?? wishlist).nextCursor;
+  const visiblePageSize =
+    layout === "list"
+      ? wishlistListPageSize
+      : gridColumns * wishlistGridPageRows;
+  const visibleLimit = visiblePages * visiblePageSize;
+  const visibleItems = usesVisiblePages ? items.slice(0, visibleLimit) : items;
+  const productsWithVariants = productsWithMultipleWishlistVariants(items);
+  const hasMoreItems = Boolean(cursor) || visibleItems.length < items.length;
   const listId = viewingSaved ? "saved" : selected?.id;
   const writable = Boolean(selected && selected.role !== "viewer");
   const owner = selected?.role === "owner";
@@ -257,6 +404,12 @@ function WishlistContents({
     wishlist.signedIn &&
     appearance?.multipleLists !== false &&
     appearance?.collaborators !== false;
+  const canShare =
+    owner && (appearance?.showShare !== false || selected.shared || canInvite);
+  const canRename =
+    owner &&
+    (!selected.isDefault ||
+      (wishlist.signedIn && appearance?.multipleLists !== false));
   const count = viewingSaved
     ? wishlist.savedCount
     : listId
@@ -279,7 +432,7 @@ function WishlistContents({
       count: wishlist.savedCount,
     });
   }
-  const selectedItems = items.filter((item) => keys.has(itemKey(item)));
+  const selectedItems = visibleItems.filter((item) => keys.has(itemKey(item)));
   const cartLines = selectedItems.flatMap((item) =>
     item.merchandiseId
       ? [{ merchandiseId: item.merchandiseId, quantity: item.quantity }]
@@ -289,7 +442,32 @@ function WishlistContents({
     count === 1 ? "wishlist.itemCountOne" : "wishlist.itemCount",
     { count },
   );
-  const busy = mutation.state !== "idle";
+  const busy = mutation.state !== "idle" || Boolean(overlay?.pending);
+  const canSelectSaved = viewingSaved;
+  const hasSelectControl = writable || canSelectSaved;
+  const hasBothToolbarControls = hasSelectControl && allowLayoutSwitch;
+  const selectLabel = t("wishlist.select");
+  const restoreSavedFromFooter = viewingSaved && Boolean(overlay);
+  const savedTransferPending = useSavedCartTransferPending();
+  const purchasableItems = items.filter(
+    (item): item is Item & { merchandiseId: string } =>
+      Boolean(item.merchandiseId),
+  );
+  const allCartLines = purchasableItems.map(({ merchandiseId, quantity }) => ({
+    merchandiseId,
+    quantity,
+  }));
+  const canRestoreAll = useCartStore(
+    (state) => !restoreSavedFromFooter || canAddCartLines(state, allCartLines),
+  );
+  const restoreSelectionDisabled = useCartStore(
+    (state) =>
+      viewingSaved &&
+      (busy ||
+        !selectedItems.length ||
+        cartLines.length !== selectedItems.length ||
+        !canAddCartLines(state, cartLines)),
+  );
   const error =
     mutation.data && "error" in mutation.data ? mutation.data.error : undefined;
 
@@ -332,7 +510,18 @@ function WishlistContents({
 
   function selectAll() {
     setSelecting(true);
-    setKeys(new Set(items.map(itemKey)));
+    setKeys(new Set(visibleItems.map(itemKey)));
+  }
+
+  function getSelectAllLabel() {
+    return t(
+      hasMoreItems ? "wishlist.selectLoadedItems" : "wishlist.selectAll",
+    );
+  }
+
+  function cancelSelection() {
+    setSelecting(false);
+    setKeys(new Set());
   }
 
   function updateItems(
@@ -355,171 +544,406 @@ function WishlistContents({
     mutation.submit(form, { method: "post", action: path });
   }
 
-  return (
-    <div className="flex min-w-0 flex-col gap-7 lg:gap-9">
-      {tabs}
-      <div className="order-1 flex flex-wrap items-center justify-between gap-3 lg:order-2">
-        <div className="flex min-w-0 grow flex-wrap items-center justify-between gap-2 lg:block lg:grow-0">
-          <div className="flex min-w-0 flex-wrap items-baseline gap-2 lg:block">
-            <h2 className={cn(sectionHeading, "wrap-anywhere")}>{name}</h2>
-            <span className="text-sm lg:hidden">({itemCount})</span>
-          </div>
-          <div className="flex items-center gap-1">
-            <span className="hidden text-sm uppercase lg:inline">
-              ({itemCount})
+  function loadMore() {
+    let requestedLimit = visibleLimit;
+    if (usesVisiblePages && items.length >= visibleLimit) {
+      requestedLimit += visiblePageSize;
+      setVisiblePages(visiblePages + 1);
+    }
+    if (!cursor || !listId) {
+      return;
+    }
+    if (usesVisiblePages && items.length >= requestedLimit) {
+      return;
+    }
+    setPageError(undefined);
+    page.load(`${path}?${new URLSearchParams({ list: listId, cursor })}`);
+  }
+
+  function renderFooter() {
+    if (!overlay) {
+      return null;
+    }
+    const popupFooter = overlayMode === "popup";
+    const addAllDisabled = busy || Boolean(cursor) || !allCartLines.length;
+    const addAllContainer = "min-w-0 w-48.75";
+    const addAllClassName = cn(
+      control,
+      wishlistBodyActionText,
+      "min-h-15 w-full px-6! py-0! text-[0.875rem] leading-[1.6]",
+    );
+    const addAllText = t("wishlist.addAllToBag");
+    const addAllLabel = (
+      <>
+        <span className="min-w-0 truncate" title={addAllText}>
+          {addAllText}
+        </span>
+        <PlusIcon aria-hidden="true" size={14} className="shrink-0" />
+      </>
+    );
+    return (
+      <footer
+        className={cn(
+          "flex shrink-0 items-center gap-3 bg-background p-4",
+          popupFooter
+            ? "-mb-4 max-md:-mx-4 max-md:rounded-(--radius-md) md:-mb-6 lg:-mb-4"
+            : "-mx-5 -mb-6 rounded-(--radius-md) max-md:-mx-4 max-xl:-mb-[max(24px,env(safe-area-inset-bottom))] max-xl:pb-[max(16px,env(safe-area-inset-bottom))]",
+        )}
+      >
+        <Dialog.Close asChild>
+          <Link
+            to={currentListPath}
+            className={cn(
+              wishlistVisitLink,
+              wishlistTextOpticalSize,
+              "min-w-0 shrink-0 grow basis-24 justify-start wrap-anywhere whitespace-normal text-start decoration-from-font",
+            )}
+          >
+            <span className={popupFooter ? "md:hidden" : "md:max-lg:hidden"}>
+              {t("wishlist.visitWishlistDrawer")}
             </span>
-            {owner &&
-              (appearance?.showShare !== false ||
-                selected.shared ||
-                canInvite) && (
-                <button
-                  type="button"
-                  className={cn(iconControl, "order-2 lg:order-none")}
-                  aria-label={t("wishlist.share")}
-                  onClick={() => onDialog("share")}
-                >
-                  <ShareNetworkIcon className="size-5 lg:size-4" />
-                </button>
-              )}
-            {owner &&
-              (!selected.isDefault ||
-                (wishlist.signedIn && appearance?.multipleLists !== false)) && (
-                <button
-                  type="button"
-                  className={cn(iconControl, "order-1 lg:order-none")}
-                  aria-label={t("wishlist.rename")}
-                  onClick={() => onDialog("rename")}
-                >
-                  <PencilSimpleIcon className="size-5 lg:size-4" />
-                </button>
-              )}
-            {owner && !selected.isDefault && (
-              <button
-                type="button"
-                className={cn(iconControl, "order-3 lg:order-none")}
-                aria-label={t("wishlist.delete")}
-                onClick={() => onDialog("delete")}
-              >
-                <TrashIcon size={16} />
-              </button>
+            <span
+              className={
+                popupFooter ? "hidden md:inline" : "hidden md:max-lg:inline"
+              }
+            >
+              {t("wishlist.visitWishlist")}
+            </span>
+          </Link>
+        </Dialog.Close>
+        {appearance?.showAddToCart !== false &&
+          (restoreSavedFromFooter ? (
+            <TransferCartItem
+              intent="restore"
+              fields={purchasableItems.map(savedItemFields)}
+              disabled={addAllDisabled || !canRestoreAll}
+              onRestored={overlay.onAdded}
+              className={addAllContainer}
+              buttonVariant="secondary"
+              buttonClassName={addAllClassName}
+            >
+              {addAllLabel}
+            </TransferCartItem>
+          ) : (
+            <AddToCartButton
+              lines={allCartLines}
+              disabled={addAllDisabled}
+              onAdded={overlay.onAdded}
+              cartOpenTiming="manual"
+              variant="secondary"
+              containerClassName={addAllContainer}
+              className={addAllClassName}
+            >
+              {addAllLabel}
+            </AddToCartButton>
+          ))}
+      </footer>
+    );
+  }
+
+  function keepsDrawerControlsTogether() {
+    return overlayMode === "drawer" && hasBothToolbarControls;
+  }
+
+  function toolbarControlLayout() {
+    if (keepsDrawerControlsTogether()) {
+      return "flex min-w-0 max-w-full flex-[1_0_max-content] justify-between";
+    }
+    if (overlay) {
+      return cn(
+        "flex flex-1 flex-wrap justify-end @max-wishlist-toolbar/wishlist:justify-between",
+        hasBothToolbarControls &&
+          "max-lg:max-w-full max-lg:flex-[1_0_max-content] max-lg:flex-nowrap max-lg:justify-between",
+        overlayMode === "popup" && "md:max-lg:not-data-wrapped:justify-end",
+      );
+    }
+    return cn(
+      "lg:flex",
+      allowLayoutSwitch || canSelectSaved ? "flex" : "hidden",
+    );
+  }
+
+  function renderListSummary() {
+    const RenameIcon = overlay ? PencilIcon : PencilSimpleIcon;
+    return (
+      <div
+        className={cn(
+          "min-w-0",
+          overlay
+            ? cn(
+                wishlistControlHeight,
+                "flex max-w-full flex-col justify-center gap-0.5",
+                !keepsDrawerControlsTogether() &&
+                  "@max-wishlist-toolbar/wishlist:w-full",
+                overlayMode === "drawer" && selecting && "w-full",
+              )
+            : "flex grow flex-wrap items-center justify-between gap-2 lg:block lg:grow-0",
+        )}
+      >
+        <div
+          className={
+            overlay
+              ? undefined
+              : "flex min-w-0 flex-wrap items-baseline gap-2 lg:block"
+          }
+        >
+          <h2
+            className={cn(
+              sectionHeading,
+              "wrap-anywhere",
+              overlay && "font-normal",
             )}
-            {selected && !owner && (
-              <ListForm
-                intent="leave"
-                label="wishlist.leave"
-                listId={selected.id}
-              />
-            )}
-          </div>
+          >
+            {name}
+          </h2>
+          {!overlay && <span className="text-sm lg:hidden">({itemCount})</span>}
         </div>
-        {items.length > 0 &&
-          (selecting ? (
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-              <Button
-                variant="underline"
-                animate={false}
-                className="p-0 uppercase"
-                onClick={() => {
-                  setSelecting(false);
-                  setKeys(new Set());
-                }}
-              >
-                {t("actions.cancel")}
-              </Button>
-              <Button
-                variant="underline"
-                animate={false}
-                className="p-0 uppercase"
-                onClick={selectAll}
-              >
-                {t("wishlist.selectAll")}
-              </Button>
-              {appearance?.showAddToCart !== false && (
-                <AddToCartButton
-                  width="auto"
-                  lines={cartLines}
-                  disabled={busy || cartLines.length !== selectedItems.length}
-                  className={cn(
-                    variants({ variant: "outline" }),
-                    control,
-                    "border!",
-                  )}
-                  cartOpenTiming="success"
-                >
-                  {t("product.addToCart")} <PlusIcon size={14} />
-                </AddToCartButton>
+        <div className={cn("flex items-center", !overlay && "gap-1")}>
+          <span
+            className={cn(
+              "text-sm uppercase",
+              overlay
+                ? `me-3 font-dm-sans font-normal leading-[1.6] tracking-[0.01em] ${wishlistTextOpticalSize}`
+                : "hidden lg:inline",
+            )}
+          >
+            ({itemCount})
+          </span>
+          {canShare && (
+            <button
+              type="button"
+              className={cn(
+                iconControl,
+                overlay ? "-my-1" : "order-2 lg:order-none",
               )}
-              {destinations.length > 0 && (
+              aria-label={t("wishlist.share")}
+              disabled={overlay?.pending}
+              onClick={() => onDialog("share")}
+            >
+              <ShareNetworkIcon
+                className={overlay ? "size-4" : "size-5 lg:size-4"}
+              />
+            </button>
+          )}
+          {canRename && (
+            <button
+              type="button"
+              className={cn(
+                iconControl,
+                overlay ? "-my-1" : "order-1 lg:order-none",
+              )}
+              aria-label={t("wishlist.rename")}
+              disabled={overlay?.pending}
+              onClick={() => onDialog("rename")}
+            >
+              <RenameIcon className={overlay ? "size-4" : "size-5 lg:size-4"} />
+            </button>
+          )}
+          {owner && !selected.isDefault && (
+            <button
+              type="button"
+              className={cn(
+                iconControl,
+                overlay ? "-my-1" : "order-3 lg:order-none",
+              )}
+              aria-label={t("wishlist.delete")}
+              onClick={() => onDialog("delete")}
+            >
+              <TrashIcon size={16} />
+            </button>
+          )}
+          {selected && !owner && (
+            <ListForm
+              intent="leave"
+              label="wishlist.leave"
+              listId={selected.id}
+            />
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  function renderToolbar() {
+    const mobilePopupSelection = overlayMode === "popup" && selecting;
+    const selectionAction = cn(
+      wishlistSelectionAction,
+      mobilePopupSelection && "max-md:min-h-13 max-md:px-1",
+    );
+    return (
+      <div
+        className={cn(
+          "flex flex-wrap items-center justify-between gap-3",
+          overlay ? "order-2" : "order-1 lg:order-2",
+          mobilePopupSelection && "max-md:gap-y-4",
+        )}
+      >
+        {renderListSummary()}
+        {(items.length > 0 ||
+          overlayMode === "drawer" ||
+          (canSelectSaved && selecting)) &&
+          (selecting && (items.length > 0 || canSelectSaved) ? (
+            <div
+              className={cn(
+                "flex flex-wrap items-center gap-x-3 gap-y-2",
+                overlay && "min-w-0 gap-y-3",
+              )}
+            >
+              <div
+                className={cn(
+                  overlay
+                    ? "flex items-center gap-5 @max-wishlist-toolbar/wishlist:w-full"
+                    : "contents",
+                  mobilePopupSelection && "max-md:w-full max-md:gap-3",
+                )}
+              >
+                <Button
+                  variant={null}
+                  animate={false}
+                  className={selectionAction}
+                  disabled={canSelectSaved && savedTransferPending}
+                  onClick={cancelSelection}
+                >
+                  {t("actions.cancel")}
+                </Button>
+                <Button
+                  variant={null}
+                  animate={false}
+                  className={selectionAction}
+                  disabled={
+                    canSelectSaved && (savedTransferPending || !items.length)
+                  }
+                  onClick={selectAll}
+                >
+                  {getSelectAllLabel()}
+                </Button>
+              </div>
+              {canSelectSaved ? (
+                <TransferCartItem
+                  intent="restore"
+                  fields={selectedItems.map(savedItemFields)}
+                  disabled={restoreSelectionDisabled}
+                  onRestored={() => {
+                    cancelSelection();
+                    overlay?.onAdded();
+                  }}
+                  buttonVariant="outline"
+                  buttonClassName={control}
+                >
+                  {t("wishlist.moveToCart")} <PlusIcon size={14} />
+                </TransferCartItem>
+              ) : (
+                appearance?.showAddToCart !== false && (
+                  <AddToCartButton
+                    width="auto"
+                    lines={cartLines}
+                    disabled={
+                      busy ||
+                      cartLines.length === 0 ||
+                      cartLines.length !== selectedItems.length
+                    }
+                    variant="outline"
+                    className={control}
+                    cartOpenTiming={overlay ? "manual" : "success"}
+                    onAdded={overlay?.onAdded}
+                  >
+                    {t("wishlist.addToBag")} <PlusIcon size={14} />
+                  </AddToCartButton>
+                )
+              )}
+              {!viewingSaved && destinations.length > 0 && (
                 <DestinationMenu
+                  portalContainer={overlay?.menuContainer}
                   destinations={destinations}
-                  disabled={!keys.size || busy}
+                  disabled={!selectedItems.length || busy}
                   move={(id) => updateItems("move-items", selectedItems, id)}
                 >
                   {t("wishlist.moveTo")} <CaretDownIcon size={14} />
                 </DestinationMenu>
               )}
-              <Button
-                variant="outline"
-                animate={false}
-                className={control}
-                disabled={!keys.size || busy}
-                onClick={() => updateItems("remove-items", selectedItems)}
-              >
-                {t("wishlist.deleteSelected")}
-                <TrashIcon size={14} />
-              </Button>
-            </div>
-          ) : (
-            <div
-              className={cn(
-                "items-center gap-3 lg:flex",
-                allowLayoutSwitch ? "flex" : "hidden",
-              )}
-            >
-              {writable && (
+              {!viewingSaved && (
                 <Button
                   variant="outline"
                   animate={false}
-                  className={cn(control, "hidden lg:inline-flex")}
+                  className={control}
+                  disabled={!selectedItems.length || busy}
+                  onClick={() => updateItems("remove-items", selectedItems)}
+                >
+                  {t("wishlist.deleteSelected")}
+                  <TrashIcon size={14} />
+                </Button>
+              )}
+            </div>
+          ) : (
+            <div
+              ref={
+                overlayMode === "popup" ? observePopupToolbarWrap : undefined
+              }
+              className={cn("items-center gap-3", toolbarControlLayout())}
+            >
+              {hasSelectControl && (
+                <Button
+                  variant="outline"
+                  animate={false}
+                  className={cn(
+                    control,
+                    "h-13 min-w-0 max-w-40 py-0",
+                    overlay && "font-normal",
+                    !overlay && !canSelectSaved && "hidden lg:inline-flex",
+                  )}
+                  disabled={busy || items.length === 0}
                   onClick={() => setSelecting(true)}
                 >
-                  {t("wishlist.select")} <CheckIcon size={14} />
+                  <span className="min-w-0 truncate" title={selectLabel}>
+                    {selectLabel}
+                  </span>
+                  <CheckSquareIcon
+                    aria-hidden="true"
+                    size={14}
+                    className="shrink-0"
+                  />
                 </Button>
               )}
               {allowLayoutSwitch && (
-                <fieldset className="flex">
-                  <legend className="sr-only">{t("wishlist.layout")}</legend>
-                  {(["grid", "list"] as const).map((value) => {
-                    const Icon = value === "grid" ? GridNineIcon : ListIcon;
-                    return (
-                      <Button
-                        key={value}
-                        variant="outline"
-                        animate={false}
-                        aria-label={t(`wishlist.${value}`)}
-                        aria-pressed={layout === value}
-                        className={cn(
-                          "size-13 p-0 aria-pressed:text-body aria-[pressed=false]:text-(--color-text-light)",
-                          value === "grid"
-                            ? "rounded-e-none"
-                            : "rounded-s-none border-s-0",
-                        )}
-                        onClick={() => chooseLayout(value)}
-                      >
-                        <Icon size={24} />
-                      </Button>
-                    );
-                  })}
-                </fieldset>
+                <WishlistLayoutSwitch
+                  layout={layout}
+                  onChange={chooseLayout}
+                  disabled={Boolean(overlay) && (busy || items.length === 0)}
+                />
               )}
             </div>
           ))}
       </div>
+    );
+  }
+
+  const contents = (
+    <div
+      className={cn(
+        "flex min-w-0 flex-col",
+        overlay ? "gap-9" : "gap-7 lg:gap-9",
+      )}
+    >
+      {tabs}
+      {renderToolbar()}
       {!wishlist.signedIn && (
-        <div className="order-3 rounded-(--radius-sm) bg-(--color-background-subtle) px-6 py-5 text-sm">
-          {t("wishlist.signInNotice")}{" "}
-          <a href={login} className="underline">
-            {t("wishlist.signIn")}
+        <div
+          className={cn(
+            "order-3 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-(--radius-sm) bg-(--color-background-subtle) px-6 py-4.5 font-dm-sans text-sm leading-[1.6]",
+            wishlistTextOpticalSize,
+          )}
+        >
+          <span className="font-normal tracking-[0.01em]">
+            {t("wishlist.signInNotice")}
+          </span>
+          <a
+            href={login}
+            className={cn(
+              wishlistUnderlinedText,
+              "font-semibold tracking-[0.02em] decoration-from-font",
+            )}
+          >
+            {t("wishlist.logIn")}
           </a>
         </div>
       )}
@@ -532,18 +956,30 @@ function WishlistContents({
         {items.length ? (
           <ul
             className={cn(
-              "grid grid-cols-2 gap-x-4 gap-y-6 md:grid-cols-3",
-              layout === "grid" ? "lg:grid-cols-4" : "lg:grid-cols-2",
+              "grid gap-x-4 gap-y-6",
+              overlay
+                ? layout === "list"
+                  ? "grid-cols-1"
+                  : cn(
+                      "grid-cols-2",
+                      overlayMode === "popup" &&
+                        "md:grid-cols-3 lg:grid-cols-4",
+                    )
+                : cn(wishlistPageItems, wishlistPageColumns[layout]),
             )}
           >
-            {items.map((item) => (
+            {visibleItems.map((item) => (
               <WishlistPageItem
                 key={itemKey(item)}
                 item={item}
                 layout={layout}
+                overlay={overlayMode}
+                portalContainer={overlay?.menuContainer}
+                onAdded={overlay?.onAdded}
                 saved={viewingSaved}
+                distinguishVariant={productsWithVariants.has(item.productId)}
                 selection={selecting ? keys.has(itemKey(item)) : undefined}
-                busy={busy}
+                busy={busy || (canSelectSaved && savedTransferPending)}
                 onSelect={() =>
                   setKeys((previous) => {
                     const next = new Set(previous);
@@ -572,6 +1008,7 @@ function WishlistContents({
                           setKeys(new Set([itemKey(item)]));
                         },
                         selectAll,
+                        selectAllLabel: getSelectAllLabel(),
                       }
                     : undefined
                 }
@@ -579,59 +1016,76 @@ function WishlistContents({
             ))}
           </ul>
         ) : (
-          <div className="flex flex-col items-center gap-3 pt-9 text-center">
-            {appearance?.emptyShowIcon !== false && (
-              <WishlistEmptyImage
-                key={appearance?.emptyImageUrl}
-                src={appearance?.emptyImageUrl}
-                fallback={<HeartIcon size={36} aria-hidden="true" />}
-              />
-            )}
-            <h3 className={sectionHeading}>
-              {t(viewingSaved ? "wishlist.savedEmpty" : "wishlist.emptyTitle")}
-            </h3>
-            <p className="text-sm">
-              {t(
-                viewingSaved
-                  ? "wishlist.savedEmptyDescription"
-                  : "wishlist.emptyDescription",
-                undefined,
-                "wishlist.emptyDescription",
-              )}
-            </p>
-            {appearance?.emptyShowButton !== false && (
-              <Link
-                to={appearance?.emptyButtonPath ?? "/collections/all"}
-                variant="primary"
-                className={cn(control, "mt-5", PRIMARY_ACTION_DESKTOP_HOVER)}
-              >
-                {t("wishlist.continueShopping")}
-              </Link>
-            )}
-          </div>
+          <WishlistEmptyState viewingSaved={viewingSaved} />
         )}
-        {!viewingSaved && wishlist.suggestions.length > 0 && (
+        {!viewingSaved && !items.length && !cursor && (
           <WishlistSuggestions products={wishlist.suggestions} />
         )}
         {pageError && <p role="alert">{t(pageError)}</p>}
-        {cursor && listId && (
+        {hasMoreItems && listId && (
           <Button
             variant="outline"
             animate={false}
             disabled={page.state !== "idle" || busy}
             loading={page.state === "loading"}
             className={cn(control, "self-center")}
-            onClick={() => {
-              setPageError(undefined);
-              page.load(
-                `${path}?${new URLSearchParams({ list: listId, cursor })}`,
-              );
-            }}
+            onClick={loadMore}
           >
-            {t("wishlist.loadMore")}
+            {t("wishlist.next", undefined, "wishlist.loadMore")}
           </Button>
         )}
       </div>
+    </div>
+  );
+
+  return overlay ? (
+    <>
+      <div
+        className="hidden-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain pb-4"
+        aria-busy={overlay.pending}
+      >
+        {contents}
+      </div>
+      {renderFooter()}
+    </>
+  ) : (
+    contents
+  );
+}
+
+function WishlistEmptyState({ viewingSaved }: { viewingSaved: boolean }) {
+  const t = useThemivoTranslation();
+  const appearance = useRouteLoaderData<RootLoader>("root")?.themivoAppearance;
+  const emptyAppearance = useThemivoWishlistAppearance() ? appearance : null;
+
+  return (
+    <div className="flex flex-col items-center gap-3 pt-10 text-center">
+      {emptyAppearance?.emptyShowIcon !== false && (
+        <WishlistEmptyImage
+          key={emptyAppearance?.emptyImageUrl}
+          src={emptyAppearance?.emptyImageUrl}
+          fallback={<HeartIcon size={36} aria-hidden="true" />}
+        />
+      )}
+      <h3 className={sectionHeading}>
+        {t(viewingSaved ? "wishlist.savedEmpty" : "wishlist.emptyTitle")}
+      </h3>
+      <p className="text-sm">
+        {t(
+          viewingSaved
+            ? "wishlist.savedEmptyDescription"
+            : "wishlist.emptyDescription",
+        )}
+      </p>
+      {emptyAppearance?.emptyShowButton !== false && (
+        <Link
+          to={emptyAppearance?.emptyButtonPath ?? "/collections/all"}
+          variant="primary"
+          className={cn(control, "mt-5", PRIMARY_ACTION_DESKTOP_HOVER)}
+        >
+          {t("wishlist.continueShopping")}
+        </Link>
+      )}
     </div>
   );
 }

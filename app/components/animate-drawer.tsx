@@ -2,6 +2,7 @@ import * as Dialog from "@radix-ui/react-dialog";
 import clsx from "clsx";
 import { AnimatePresence, motion } from "framer-motion";
 import type { ComponentProps, ReactNode } from "react";
+import { cn } from "~/utils/cn";
 import {
   CART_DRAWER_RADIUS_CLASS,
   CART_DRAWER_WIDTH_CLASS,
@@ -17,15 +18,19 @@ export function AnimatedDrawer({
   children,
   flush = false,
   filter = false,
+  onOpenAutoFocus,
   onCloseAutoFocus = (event) => event.preventDefault(),
   onExitComplete,
+  surfaceClassName,
 }: {
   open: boolean;
   children: ReactNode;
   flush?: boolean;
   filter?: boolean;
+  onOpenAutoFocus?: ComponentProps<typeof Dialog.Content>["onOpenAutoFocus"];
   onCloseAutoFocus?: ComponentProps<typeof Dialog.Content>["onCloseAutoFocus"];
   onExitComplete?: () => void;
+  surfaceClassName?: string;
 }) {
   return (
     <Dialog.Portal forceMount>
@@ -42,6 +47,7 @@ export function AnimatedDrawer({
             </Dialog.Overlay>
             <Dialog.Content
               forceMount
+              onOpenAutoFocus={onOpenAutoFocus}
               onCloseAutoFocus={onCloseAutoFocus}
               className={clsx(
                 "fixed z-(--z-storefront-dialog)",
@@ -60,7 +66,7 @@ export function AnimatedDrawer({
                   damping: 25,
                   stiffness: 150,
                 }}
-                className={clsx(
+                className={cn(
                   "h-full overflow-hidden bg-background",
                   flush
                     ? CART_DRAWER_WIDTH_CLASS
@@ -74,6 +80,7 @@ export function AnimatedDrawer({
                   filter &&
                     "rounded-l-(--radius-md) rounded-r-none pt-3 pb-6 xl:bg-white",
                   !flush && !filter && "rounded-(--radius-md) pt-3 pb-6",
+                  surfaceClassName,
                 )}
               >
                 {children}

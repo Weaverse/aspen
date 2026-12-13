@@ -6,17 +6,23 @@ import { canAdjustLineQuantity, useCartStore } from "./store";
 
 export function CartLineQuantityAdjust({
   line,
+  members,
   disabled = false,
 }: {
   line: CartLine;
+  members?: CartLine[];
   disabled?: boolean;
 }) {
   const { t } = useTranslation();
+  const decreaseLine =
+    members?.find((member) => member.attributes.length === 0) ?? line;
+  const removeOnDecrease = Boolean(members && decreaseLine?.quantity === 1);
   const canIncrease = useCartStore((state) =>
     canAdjustLineQuantity(state, line?.id, 1),
   );
-  const canDecrease = useCartStore((state) =>
-    canAdjustLineQuantity(state, line?.id, -1),
+  const canDecrease = useCartStore(
+    (state) =>
+      removeOnDecrease || canAdjustLineQuantity(state, decreaseLine?.id, -1),
   );
   const isPending = useCartStore((state) =>
     state.pendingLineUpdates.has(line?.id),
@@ -26,6 +32,15 @@ export function CartLineQuantityAdjust({
   }
 
   const { id: lineId, quantity } = line;
+
+  function decrease() {
+    const cart = useCartStore.getState();
+    if (removeOnDecrease) {
+      cart.stageLineRemoval(decreaseLine.id);
+    } else {
+      cart.adjustLineQuantity(decreaseLine.id, -1);
+    }
+  }
 
   return (
     <fieldset
@@ -41,7 +56,7 @@ export function CartLineQuantityAdjust({
         className="flex w-8 shrink-0 flex-col items-center justify-center py-2 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-body disabled:cursor-not-allowed disabled:text-(--color-text-light)"
         disabled={disabled || !canDecrease || quantity <= 1}
         aria-label={t("product.decreaseQuantity")}
-        onClick={() => useCartStore.getState().adjustLineQuantity(lineId, -1)}
+        onClick={decrease}
       >
         <span aria-hidden="true">-</span>
       </button>

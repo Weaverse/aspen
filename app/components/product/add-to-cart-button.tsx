@@ -1,7 +1,7 @@
 import { useTranslation } from "@weaverse/hydrogen/react-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FetcherWithComponents } from "react-router";
-import { Button } from "~/components/button";
+import { Button, type ButtonProps } from "~/components/button";
 import { CartForm } from "~/components/cart/cart-action-form";
 import { useCartFetcherSync } from "~/components/cart/cart-sync";
 import type { OptimisticCartLineInput } from "~/components/cart/cart-types";
@@ -14,6 +14,7 @@ export function AddToCartButton({
   children,
   lines,
   className = "",
+  variant = "primary",
   containerClassName,
   width = "full",
   disabled,
@@ -26,6 +27,7 @@ export function AddToCartButton({
   children: React.ReactNode;
   lines: OptimisticCartLineInput[];
   className?: string;
+  variant?: ButtonProps["variant"];
   containerClassName?: string;
   width?: "auto" | "full";
   disabled?: boolean;
@@ -118,8 +120,12 @@ export function AddToCartButton({
               <div className="space-y-2">
                 <Button
                   type="submit"
-                  variant="primary"
-                  className={cn(className, "!border-none px-6 py-5")}
+                  variant={variant}
+                  className={cn(
+                    className,
+                    variant !== "outline" && "!border-none",
+                    "px-6 py-5",
+                  )}
                   disabled={Boolean(
                     disabled ||
                     isAdding ||
@@ -199,8 +205,8 @@ function AddToCartAnalytics({
   fetcher: FetcherWithComponents<any>;
   children: React.ReactNode;
   onAdded?: () => void;
-  pendingToken: React.MutableRefObject<string | null>;
-  submitted: React.MutableRefObject<boolean>;
+  pendingToken: React.RefObject<string | null>;
+  submitted: React.RefObject<boolean>;
   cartOpenTiming: "submit" | "success" | "manual";
   onMutationStateChange?: (state: {
     pending: boolean;
@@ -227,14 +233,14 @@ function AddToCartAnalytics({
       pendingToken.current = null;
     }
   }, [fetcher.state, pendingToken, submitted, onSettled]);
-  // Read the latest token only on owner unmount.
+  // Read the latest token when the owner unmounts.
   useEffect(
     () => () => {
       if (pendingToken.current) {
         useCartStore.getState().clearPendingAdd(pendingToken.current);
       }
     },
-    [],
+    [pendingToken],
   );
   const fetcherData = fetcher.data;
   const handledData = useRef<unknown>(null);

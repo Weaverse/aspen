@@ -1,6 +1,6 @@
 import { XIcon } from "@phosphor-icons/react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useFetcher, useNavigate, useRouteLoaderData } from "react-router";
 import { Button, PRIMARY_ACTION_DESKTOP_HOVER } from "~/components/button";
 import { usePrefixPathWithLocale } from "~/hooks/use-prefix-path-with-locale";
@@ -8,7 +8,7 @@ import { useThemivoTranslation } from "~/hooks/use-themivo-translation";
 import type { RootLoader } from "~/root";
 import type { action, loader } from "~/routes/($locale).wishlist";
 import { cn } from "~/utils/cn";
-import { ListForm } from "./themivo-wishlist";
+import { ListForm, WishlistShareOptions } from "./themivo-wishlist";
 import {
   wishlistControl as control,
   wishlistIconControl as iconControl,
@@ -23,11 +23,13 @@ export function WishlistListDialog({
   list,
   signedIn,
   close,
+  onNavigate,
 }: {
   intent: ListDialog;
   list: Wishlist["selected"];
   signedIn: boolean;
   close: () => void;
+  onNavigate?: (href: string) => void;
 }) {
   const t = useThemivoTranslation();
   const path = usePrefixPathWithLocale("/wishlist");
@@ -35,6 +37,8 @@ export function WishlistListDialog({
   const navigate = useNavigate();
   const fetcher = useFetcher<typeof action>();
   const completed = useRef(false);
+  const [open, setOpen] = useState(true);
+  const destination = useRef<string>(undefined);
   useEffect(() => {
     if (
       completed.current ||
@@ -45,23 +49,46 @@ export function WishlistListDialog({
       return;
     }
     completed.current = true;
-    close();
+    setOpen(false);
     if (
       intent === "create" &&
       "createdListId" in fetcher.data &&
       fetcher.data.createdListId
     ) {
-      navigate(
-        `${path}?${new URLSearchParams({ list: fetcher.data.createdListId })}`,
-      );
+      destination.current = `${path}?${new URLSearchParams({ list: fetcher.data.createdListId })}`;
     } else if (intent === "delete") {
-      navigate(path, { replace: true });
+      destination.current = path;
     }
-  }, [close, fetcher.data, fetcher.state, intent, navigate, path]);
+  }, [fetcher.data, fetcher.state, intent, path]);
   const pending = fetcher.state !== "idle";
   const trigger = useRef(
     typeof document === "undefined" ? null : document.activeElement,
   );
+  const sharing = intent === "share";
+
+  function dismiss() {
+    setOpen(false);
+  }
+
+  function finishClosing(event: Event) {
+    if (trigger.current instanceof HTMLElement && trigger.current.isConnected) {
+      event.preventDefault();
+      trigger.current.focus();
+    }
+    if (open) {
+      return;
+    }
+    close();
+    const href = destination.current;
+    if (href) {
+      if (onNavigate) {
+        onNavigate(href);
+      } else {
+        navigate(href, { replace: intent === "delete" });
+      }
+    }
+  }
+
   const title =
     intent === "create"
       ? "wishlist.newList"
@@ -69,31 +96,33 @@ export function WishlistListDialog({
         ? "wishlist.renameTitle"
         : intent === "delete"
           ? "wishlist.deleteTitle"
-          : "wishlist.share";
+          : "wishlist.shareTitle";
 
   return (
     <Dialog.Root
-      open
-      onOpenChange={(open) => {
-        if (!open && !pending) {
-          close();
+      open={open}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen && !pending) {
+          dismiss();
         }
       }}
     >
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-(--z-storefront-dialog-priority) bg-black/40" />
+        <Dialog.Overlay
+          className={cn(
+            "fixed inset-0 z-(--z-storefront-dialog-priority) bg-black/40",
+            wishlistDialogFade,
+          )}
+        />
         <Dialog.Content
-          className="fixed top-1/2 left-1/2 z-(--z-storefront-dialog-priority) flex max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-[27.875rem] -translate-x-1/2 -translate-y-1/2 flex-col gap-4 overflow-y-auto rounded-(--radius-md) bg-background p-6 pt-3 text-body"
+          className={cn(
+            "fixed top-1/2 left-1/2 z-(--z-storefront-dialog-priority) flex max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-[27.875rem] -translate-x-1/2 -translate-y-1/2 flex-col gap-4 overflow-y-auto rounded-(--radius-md) bg-background p-6 pt-3 text-body",
+            sharing && "pb-10",
+            wishlistDialogFade,
+          )}
           {...(intent !== "delete" ? { "aria-describedby": undefined } : {})}
-          onCloseAutoFocus={(event) => {
-            if (
-              trigger.current instanceof HTMLElement &&
-              trigger.current.isConnected
-            ) {
-              event.preventDefault();
-              trigger.current.focus();
-            }
-          }}
+          inert={!open}
+          onCloseAutoFocus={finishClosing}
         >
           <header className="flex items-start justify-between gap-4">
             <Dialog.Title className={cn(sectionHeading, "py-2.5 uppercase")}>
@@ -102,27 +131,21 @@ export function WishlistListDialog({
             <Dialog.Close asChild>
               <button
                 type="button"
-                className={cn(iconControl, "mt-2")}
+                className={cn(
+                  iconControl,
+                  sharing ? "-me-1 size-7 self-center" : "mt-2",
+                )}
                 disabled={pending}
                 aria-label={t("accessibility.close")}
               >
-                <XIcon size={16} />
+                <XIcon size={sharing ? 20 : 16} aria-hidden="true" />
               </button>
             </Dialog.Close>
           </header>
-          {intent === "share" && list ? (
+          {sharing && list ? (
             <div className="flex flex-col gap-3">
               {appearance?.showShare !== false && (
-                <ListForm
-                  intent="share"
-                  label={
-                    list.shared
-                      ? "wishlist.showShare"
-                      : "wishlist.createShareLink"
-                  }
-                  listId={list.id}
-                  shared={list.shared}
-                />
+                <WishlistShareOptions listId={list.id} shared={list.shared} />
               )}
               {signedIn &&
                 appearance?.multipleLists !== false &&
@@ -131,6 +154,7 @@ export function WishlistListDialog({
                     intent="invite"
                     label="wishlist.invite"
                     listId={list.id}
+                    buttonClassName={shareManagementButton}
                   />
                 )}
               {list.shared && (
@@ -138,7 +162,8 @@ export function WishlistListDialog({
                   intent="revoke"
                   label="wishlist.revoke"
                   listId={list.id}
-                  onSuccess={close}
+                  onSuccess={dismiss}
+                  buttonClassName={shareManagementButton}
                 />
               )}
             </div>
@@ -205,3 +230,9 @@ export function WishlistListDialog({
     </Dialog.Root>
   );
 }
+
+const wishlistDialogFade =
+  "motion-safe:data-[state=open]:animate-[fade-in_var(--duration-storefront-modal)_ease-out_both] motion-safe:data-[state=closed]:animate-[fade-out_var(--duration-storefront-modal)_ease-in_both]";
+
+const shareManagementButton =
+  "min-h-8 text-sm text-body underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2 disabled:opacity-50";

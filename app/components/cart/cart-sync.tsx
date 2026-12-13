@@ -108,6 +108,7 @@ export function CartStoreSync({
   const pendingLineRemovals = useCartStore(
     (state) => state.pendingLineRemovals,
   );
+  const lineRemovalGroups = useCartStore((state) => state.lineRemovalGroups);
   const processedResponses = useRef(new WeakSet<object>());
 
   for (const fetcher of fetchers) {
@@ -167,19 +168,36 @@ export function CartStoreSync({
     ...pendingLineUpdates.keys(),
     ...lineUpdatesInFlight.keys(),
   ]);
+  const groupedMembers = new Set(
+    [...lineRemovalGroups].flatMap(([leader, ids]) =>
+      ids.filter((id) => id !== leader),
+    ),
+  );
   return (
     <>
       {[...activeLineIds].map((lineId) => (
         <CartLineQuantityMutation key={lineId} lineId={lineId} />
       ))}
-      {[...pendingLineRemovals].map((lineId) => (
-        <CartLineRemovalMutation key={lineId} lineId={lineId} />
-      ))}
+      {[...pendingLineRemovals]
+        .filter((lineId) => !groupedMembers.has(lineId))
+        .map((lineId) => (
+          <CartLineRemovalMutation
+            key={lineId}
+            lineId={lineId}
+            members={lineRemovalGroups.get(lineId)}
+          />
+        ))}
     </>
   );
 }
 
-function CartLineRemovalMutation({ lineId }: { lineId: string }) {
+function CartLineRemovalMutation({
+  lineId,
+  members,
+}: {
+  lineId: string;
+  members?: string[];
+}) {
   const cartRoute = usePrefixPathWithLocale("/cart");
   const fetcher = useFetcher<CartMutationResponse>({
     key: `cart-line-remove:${lineId}`,
@@ -205,7 +223,7 @@ function CartLineRemovalMutation({ lineId }: { lineId: string }) {
       CartForm.INPUT_NAME,
       JSON.stringify({
         action: CartForm.ACTIONS.LinesRemove,
-        inputs: { lineIds: [lineId] },
+        inputs: { lineIds: members ?? [lineId] },
       }),
     );
     submit(formData, { action: cartRoute, method: "post" }).catch(() => {
@@ -214,7 +232,7 @@ function CartLineRemovalMutation({ lineId }: { lineId: string }) {
         errors: [{ message: CART_ERROR_KEYS.removeLine }],
       });
     });
-  }, [cartRoute, fetcher.state, lineId, submit]);
+  }, [cartRoute, fetcher.state, lineId, members, submit]);
 
   return null;
 }

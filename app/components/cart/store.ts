@@ -39,6 +39,7 @@ type CartStore = {
   lineUpdateErrors: Map<string, CartMutationResponse>;
   lineQuantityLimits: Map<string, CartApiQueryFragment>;
   pendingLineRemovals: Set<string>;
+  lineRemovalGroups: Map<string, string[]>;
   lineRemovalErrors: Map<string, CartMutationResponse>;
   open: () => void;
   close: () => void;
@@ -53,7 +54,7 @@ type CartStore = {
     submittedQuantity: number,
     response?: CartMutationResponse,
   ) => void;
-  stageLineRemoval: (lineId: string) => void;
+  stageLineRemoval: (lineId: string, members?: string[]) => void;
   settleLineRemoval: (lineId: string, response?: CartMutationResponse) => void;
 };
 
@@ -125,6 +126,10 @@ export function canAddCartLines(
       existing?.merchandise ??
       (line.selectedVariant as Partial<CartLine["merchandise"]> | undefined);
     const total = (quantities.get(id) ?? 0) + (line.quantity ?? 1);
+    const maximum = variant?.quantityRule?.maximum;
+    if (maximum != null && total > maximum) {
+      return false;
+    }
     const stock = variant?.quantityAvailable;
     const policy = state.inventoryPolicies.get(id);
     const identity = cartLineIdentity(line);
@@ -134,16 +139,12 @@ export function canAddCartLines(
     const lineTotal =
       (lineQuantities.get(identity) ?? 0) + (line.quantity ?? 1);
     if (matchingLine && cart) {
-      const { maximum } = getLineQuantityRules(matchingLine);
       const confirmedMaximum = getConfirmedLineMaximum(
         state,
         matchingLine,
         cart,
       );
-      if (
-        (maximum !== null && lineTotal > maximum) ||
-        (confirmedMaximum !== null && lineTotal > confirmedMaximum)
-      ) {
+      if (confirmedMaximum !== null && lineTotal > confirmedMaximum) {
         return false;
       }
     }
@@ -253,6 +254,13 @@ function canStageLineQuantity(
   );
   if (
     quantity > line.quantity &&
+    maximum !== null &&
+    reservedQuantity + additionalQuantity > maximum
+  ) {
+    return false;
+  }
+  if (
+    quantity > line.quantity &&
     typeof line.merchandise.quantityAvailable === "number" &&
     !line.merchandise.currentlyNotInStock &&
     policy !== "CONTINUE" &&
@@ -336,6 +344,7 @@ export const useCartStore = create<CartStore>()((set) => ({
   lineUpdateErrors: new Map(),
   lineQuantityLimits: new Map(),
   pendingLineRemovals: new Set(),
+  lineRemovalGroups: new Map(),
   lineRemovalErrors: new Map(),
   open: () => set({ isOpen: true }),
   close: () => set({ isOpen: false }),
@@ -448,13 +457,25 @@ export const useCartStore = create<CartStore>()((set) => ({
         lineQuantityLimits,
       };
     }),
-  stageLineRemoval: (lineId) =>
+  stageLineRemoval: (lineId, members) =>
     set((state) => {
-      const pendingLineRemovals = new Set(state.pendingLineRemovals);
-      pendingLineRemovals.add(lineId);
+      const ids = members ?? [lineId];
+      if (ids.some((id) => state.pendingLineRemovals.has(id))) {
+        return {};
+      }
+      const pendingLineRemovals = new Set([
+        ...state.pendingLineRemovals,
+        ...ids,
+      ]);
+      const lineRemovalGroups = new Map(state.lineRemovalGroups);
+      if (members) {
+        lineRemovalGroups.set(lineId, members);
+      }
       const lineRemovalErrors = new Map(state.lineRemovalErrors);
-      lineRemovalErrors.delete(lineId);
-      return { pendingLineRemovals, lineRemovalErrors };
+      for (const id of ids) {
+        lineRemovalErrors.delete(id);
+      }
+      return { pendingLineRemovals, lineRemovalGroups, lineRemovalErrors };
     }),
   settleLineRemoval: (lineId, response) =>
     set((state) => {
@@ -462,19 +483,27 @@ export const useCartStore = create<CartStore>()((set) => ({
         return {};
       }
       const pendingLineRemovals = new Set(state.pendingLineRemovals);
-      pendingLineRemovals.delete(lineId);
+      const ids = state.lineRemovalGroups.get(lineId) ?? [lineId];
+      const lineRemovalGroups = new Map(state.lineRemovalGroups);
+      lineRemovalGroups.delete(lineId);
+      for (const id of ids) {
+        pendingLineRemovals.delete(id);
+      }
       const lineRemovalErrors = new Map(state.lineRemovalErrors);
       const lineUpdateErrors = new Map(state.lineUpdateErrors);
       const lineQuantityLimits = new Map(state.lineQuantityLimits);
       if (response?.errors?.length || response?.userErrors?.length) {
         lineRemovalErrors.set(lineId, response);
       } else {
-        lineRemovalErrors.delete(lineId);
-        lineUpdateErrors.delete(lineId);
-        lineQuantityLimits.delete(lineId);
+        for (const id of ids) {
+          lineRemovalErrors.delete(id);
+          lineUpdateErrors.delete(id);
+          lineQuantityLimits.delete(id);
+        }
       }
       return {
         pendingLineRemovals,
+        lineRemovalGroups,
         lineRemovalErrors,
         lineUpdateErrors,
         lineQuantityLimits,

@@ -2,6 +2,7 @@ import { gql } from "@shopify/hydrogen";
 import type { AppLoadContext, LoaderFunctionArgs } from "react-router";
 import invariant from "tiny-invariant";
 import type { MenuFragment } from "~/graphql/storefront-types";
+import { localizeWishlist } from "~/locales/wishlist";
 import type { EnhancedMenu } from "~/types/menu";
 import type { WishlistApiResponse } from "~/types/wishlist";
 import { articlePath, blogPath } from "~/utils/blog-path";
@@ -86,7 +87,13 @@ export async function loadCriticalData({
     availableCurrencies: localization.availableCurrencies,
     defaultLocale: localization.defaultLocale,
     selectedMarketCountry: localization.selectedMarketCountry,
-    weaverseTheme,
+    weaverseTheme: {
+      ...weaverseTheme,
+      staticContent: localizeWishlist(
+        weaverseTheme.staticContent,
+        localization.selectedLocale.language,
+      ),
+    },
     googleGtmID: env.PUBLIC_GOOGLE_GTM_ID,
     swatchesConfigs,
     integrations: {
