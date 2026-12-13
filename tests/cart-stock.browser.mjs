@@ -32,6 +32,9 @@ const bundle = await build({
         cart.updatedAt="2026-10-28T00:00:00.000Z";
         cart.lines.nodes[0].id="line-1";
         cart.lines.nodes[0].isOptimistic=false;
+        if (options.receiptOnly) {
+          cart.lines.nodes[0].attributes=[{key:THEMIVO_CART_TRANSFER_ATTRIBUTE,value:"first-receipt"}];
+        }
         if (options.restored) {
           cart.lines.nodes.push({...cart.lines.nodes[0],id:"restored",quantity:options.restored,attributes:[{key:THEMIVO_CART_TRANSFER_ATTRIBUTE,value:"receipt"}]});
           cart.totalQuantity += options.restored;
@@ -42,7 +45,7 @@ const bundle = await build({
         useCartStore.setState({serverCart:cart,inventoryPolicies:new Map([["variant-1",options.policy || (options.backorder?"CONTINUE":"DENY")]]),pendingAdds:new Map(),pendingLineUpdates:new Map(),lineUpdatesInFlight:new Map(),lineQuantityLimits:new Map(),lineUpdateErrors:new Map(),pendingLineRemovals:new Set()});
         root.render(<Fixture layout={layout}/>);
       };
-      window.target=()=>useCartStore.getState().pendingLineUpdates.get("line-1");
+      window.target=(lineId="line-1")=>useCartStore.getState().pendingLineUpdates.get(lineId);
       window.removing=()=>[...useCartStore.getState().pendingLineRemovals];
       window.submitQuantity=()=>{window.submitted=useCartStore.getState().claimLineUpdate("line-1");return window.submitted;};
       window.respondQuantity=(quantity,stock,backorder=false)=>{
@@ -137,6 +140,51 @@ test("Cart quantity controls act on the combined ordinary and restored row", asy
       await expect(
         page.getByRole("button", { name: "product.decreaseQuantity" }),
       ).toBeEnabled();
+      await page.close();
+    }
+  } finally {
+    await browser.close();
+  }
+});
+
+test("Cart decreases a group containing only restored lines in both layouts", async () => {
+  const browser = await chromium.launch();
+  try {
+    for (const layout of ["drawer", "page"]) {
+      const page = await browser.newPage();
+      await page.setContent('<!doctype html><div id="root"></div>');
+      await page.addScriptTag({ content: bundle.outputFiles[0].text });
+      await page.evaluate(
+        (surface) =>
+          window.resetQuantity(1, 9, surface, {
+            receiptOnly: true,
+            restored: 2,
+          }),
+        layout,
+      );
+
+      const row = page.locator("fieldset");
+      const decrease = page.getByRole("button", {
+        name: "product.decreaseQuantity",
+      });
+      await expect(row).toHaveCount(1);
+      await expect(row.locator("output")).toHaveText("3");
+      await expect(decrease).toBeEnabled();
+      await decrease.click();
+      await expect(row).toHaveCount(1);
+      await expect(row.locator("output")).toHaveText("2");
+      assert.deepEqual(await page.evaluate(() => window.removing()), [
+        "line-1",
+      ]);
+      assert.equal(
+        await page.evaluate(() => window.target("restored")),
+        undefined,
+      );
+
+      await decrease.click();
+      await expect(row.locator("output")).toHaveText("1");
+      await expect(decrease).toBeDisabled();
+      assert.equal(await page.evaluate(() => window.target("restored")), 1);
       await page.close();
     }
   } finally {

@@ -15,8 +15,12 @@ export function CartLineQuantityAdjust({
 }) {
   const { t } = useTranslation();
   const decreaseLine =
-    members?.find((member) => member.attributes.length === 0) ?? line;
-  const removeOnDecrease = Boolean(members && decreaseLine?.quantity === 1);
+    members?.find((member) => member.attributes.length === 0) ??
+    members?.[0] ??
+    line;
+  const removeOnDecrease = Boolean(
+    members && members.length > 1 && decreaseLine?.quantity === 1,
+  );
   const canIncrease = useCartStore((state) =>
     canAdjustLineQuantity(state, line?.id, 1),
   );
