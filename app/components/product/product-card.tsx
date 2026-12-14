@@ -53,6 +53,7 @@ const BADGE_POSITION_CLASSES = {
 } as const;
 
 type ProductCardProps = {
+  aspenWishlistAppearance?: boolean;
   product: ProductCardFragment;
   className?: string;
   contentAlignment?: keyof typeof CONTENT_ALIGNMENT_CLASSES;
@@ -64,6 +65,7 @@ type ProductCardProps = {
 };
 
 export function ProductCard({
+  aspenWishlistAppearance,
   product,
   className,
   contentAlignment,
@@ -208,6 +210,7 @@ export function ProductCard({
             )}
           </Link>
           <ProductCardWishlistButton
+            aspenAppearance={aspenWishlistAppearance}
             productId={product.id}
             variantId={activeVariant?.id}
             productTitle={product.title}

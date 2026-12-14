@@ -111,13 +111,14 @@ export async function loader({ request, context }: LoaderFunctionArgs) {
           )
         : null;
     const suggestions =
-      appearance?.emptyCollectionId && appearance.emptySuggestions
+      appearance?.emptyCollectionId && appearance.emptySuggestions > 0
         ? await readThemivoSuggestions(
             context.storefront,
             appearance.emptyCollectionId,
             appearance.emptySuggestions,
             [
               ...rules.hideButton,
+              ...rules.hidePrice,
               ...snapshot.items.map(({ productId }) => productId),
             ],
           ).catch(() => [])

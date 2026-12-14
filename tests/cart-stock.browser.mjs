@@ -11,7 +11,9 @@ const bundle = await build({
       import React from "react";
       import {createRoot} from "react-dom/client";
       import {CartLineQuantityAdjust} from "./app/components/cart/cart-line-qty-adjust";
+      import {getCartDisplayLines} from "./app/components/cart/cart-display-lines";
       import {useCart, useCartStore} from "./app/components/cart/store";
+      import {THEMIVO_CART_TRANSFER_ATTRIBUTE} from "./app/types/wishlist";
       import {buildOptimisticAddCart} from "./app/components/cart/optimistic-cart";
       import {resetCartBaselineForTests} from "./app/components/cart/cart-baseline";
       const root = createRoot(document.getElementById("root"));
@@ -19,7 +21,7 @@ const bundle = await build({
         const cart = useCart();
         const errors = useCartStore(state=>state.lineUpdateErrors);
         return <section aria-label={layout}>
-          {cart?.lines.nodes.map(line=><CartLineQuantityAdjust key={line.id} line={line}/>)}
+          {getCartDisplayLines(cart?.lines.nodes ?? []).map(({line,members})=><CartLineQuantityAdjust key={line.id} line={line} members={members}/>)}
           {[...errors.values()].flatMap(response=>response.userErrors || []).map((error,index)=><p key={index} role="alert">{error.message}</p>)}
         </section>;
       }
@@ -30,13 +32,21 @@ const bundle = await build({
         cart.updatedAt="2026-10-28T00:00:00.000Z";
         cart.lines.nodes[0].id="line-1";
         cart.lines.nodes[0].isOptimistic=false;
+        if (options.receiptOnly) {
+          cart.lines.nodes[0].attributes=[{key:THEMIVO_CART_TRANSFER_ATTRIBUTE,value:"first-receipt"}];
+        }
+        if (options.restored) {
+          cart.lines.nodes.push({...cart.lines.nodes[0],id:"restored",quantity:options.restored,attributes:[{key:THEMIVO_CART_TRANSFER_ATTRIBUTE,value:"receipt"}]});
+          cart.totalQuantity += options.restored;
+        }
         cart.isOptimistic=false;
         window.baseline=cart;
         window.sequence=0;
         useCartStore.setState({serverCart:cart,inventoryPolicies:new Map([["variant-1",options.policy || (options.backorder?"CONTINUE":"DENY")]]),pendingAdds:new Map(),pendingLineUpdates:new Map(),lineUpdatesInFlight:new Map(),lineQuantityLimits:new Map(),lineUpdateErrors:new Map(),pendingLineRemovals:new Set()});
         root.render(<Fixture layout={layout}/>);
       };
-      window.target=()=>useCartStore.getState().pendingLineUpdates.get("line-1");
+      window.target=(lineId="line-1")=>useCartStore.getState().pendingLineUpdates.get(lineId);
+      window.removing=()=>[...useCartStore.getState().pendingLineRemovals];
       window.submitQuantity=()=>{window.submitted=useCartStore.getState().claimLineUpdate("line-1");return window.submitted;};
       window.respondQuantity=(quantity,stock,backorder=false)=>{
         const cart=structuredClone(window.baseline);
@@ -64,7 +74,8 @@ const bundle = await build({
       setup(builder) {
         builder.onResolve(
           {
-            filter: /^@shopify\/hydrogen$|^@weaverse\/hydrogen$|^react-router$/,
+            filter:
+              /^@shopify\/hydrogen$|^@weaverse\/hydrogen(?:\/react-router)?$|^react-router$/,
           },
           ({ path }) => ({ path, namespace: "fixture" }),
         );
@@ -72,6 +83,7 @@ const bundle = await build({
           contents: `
         export const CartForm={ACTIONS:{LinesAdd:"LinesAdd",LinesUpdate:"LinesUpdate",LinesRemove:"LinesRemove"},getFormInput:form=>JSON.parse(form.get("cartFormInput"))};
         export const useFetchers=()=>[];
+        export const useFetcher=()=>({state:"idle"});
         export const useTranslation=()=>({t:(key,vars)=>key==="product.quantityValue"?"Quantity, "+vars.quantity:key});
       `,
           loader: "tsx",
@@ -79,6 +91,105 @@ const bundle = await build({
       },
     },
   ],
+});
+
+test("Cart quantity controls act on the combined ordinary and restored row", async () => {
+  const browser = await chromium.launch();
+  try {
+    for (const layout of ["drawer", "page"]) {
+      const page = await browser.newPage();
+      await page.setContent('<!doctype html><div id="root"></div>');
+      await page.addScriptTag({ content: bundle.outputFiles[0].text });
+      const setup = () =>
+        page.evaluate(
+          (surface) => window.resetQuantity(1, 9, surface, { restored: 2 }),
+          layout,
+        );
+      await setup();
+      const rows = page.locator("fieldset");
+      await expect(rows).toHaveCount(1);
+      await expect(rows.first().locator("output")).toHaveText("3");
+      await page
+        .getByRole("button", { name: "product.increaseQuantity" })
+        .click();
+      await expect(rows.first().locator("output")).toHaveText("4");
+      assert.equal(await page.evaluate(() => window.target()), 2);
+
+      await setup();
+      await expect(rows.first().locator("output")).toHaveText("3");
+      await page
+        .getByRole("button", { name: "product.decreaseQuantity" })
+        .click();
+      await expect(rows).toHaveCount(1);
+      await expect(rows.first().locator("output")).toHaveText("2");
+      assert.deepEqual(await page.evaluate(() => window.removing()), [
+        "line-1",
+      ]);
+      await page.evaluate(
+        (surface) =>
+          window.resetQuantity(1, 9, surface, {
+            restored: 2,
+            rule: { minimum: 1, maximum: 3, increment: 1 },
+          }),
+        layout,
+      );
+      await expect(rows.first().locator("output")).toHaveText("3");
+      await expect(
+        page.getByRole("button", { name: "product.increaseQuantity" }),
+      ).toBeDisabled();
+      await expect(
+        page.getByRole("button", { name: "product.decreaseQuantity" }),
+      ).toBeEnabled();
+      await page.close();
+    }
+  } finally {
+    await browser.close();
+  }
+});
+
+test("Cart decreases a group containing only restored lines in both layouts", async () => {
+  const browser = await chromium.launch();
+  try {
+    for (const layout of ["drawer", "page"]) {
+      const page = await browser.newPage();
+      await page.setContent('<!doctype html><div id="root"></div>');
+      await page.addScriptTag({ content: bundle.outputFiles[0].text });
+      await page.evaluate(
+        (surface) =>
+          window.resetQuantity(1, 9, surface, {
+            receiptOnly: true,
+            restored: 2,
+          }),
+        layout,
+      );
+
+      const row = page.locator("fieldset");
+      const decrease = page.getByRole("button", {
+        name: "product.decreaseQuantity",
+      });
+      await expect(row).toHaveCount(1);
+      await expect(row.locator("output")).toHaveText("3");
+      await expect(decrease).toBeEnabled();
+      await decrease.click();
+      await expect(row).toHaveCount(1);
+      await expect(row.locator("output")).toHaveText("2");
+      assert.deepEqual(await page.evaluate(() => window.removing()), [
+        "line-1",
+      ]);
+      assert.equal(
+        await page.evaluate(() => window.target("restored")),
+        undefined,
+      );
+
+      await decrease.click();
+      await expect(row.locator("output")).toHaveText("1");
+      await expect(decrease).toBeDisabled();
+      assert.equal(await page.evaluate(() => window.target("restored")), 1);
+      await page.close();
+    }
+  } finally {
+    await browser.close();
+  }
 });
 
 test("Cart quantity stops rapid increases at stock during loading in both layouts at all breakpoints", async () => {

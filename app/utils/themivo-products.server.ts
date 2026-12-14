@@ -1,12 +1,15 @@
 import { gql, type StorefrontApi } from "@shopify/hydrogen";
-import { CacheShort } from "./cache";
-import { unwrapStorefront } from "./storefront";
 import type { AppLoadContext } from "react-router";
+import type { ProductCardFragment } from "~/graphql/storefront-types";
+import type { ThemivoItem } from "~/types/wishlist";
+import { CacheShort } from "./cache";
+import { SALE_PRODUCT_CARDS_QUERY } from "./sale-pagination.server";
+import { unwrapStorefront } from "./storefront";
+import { productGid, variantGid } from "./themivo-wishlist.server";
+
 type ThemivoWishlistProductsQuery = StorefrontApi.ResultOf<
   typeof WISHLIST_PRODUCTS
 >;
-import type { ThemivoItem } from "~/types/wishlist";
-import { productGid, variantGid } from "./themivo-wishlist.server";
 
 const MAX_NODES_PER_QUERY = 250;
 
@@ -177,11 +180,7 @@ export async function readThemivoSuggestions(
           products(first: $first) {
             nodes {
               id
-              title
-              handle
               availableForSale
-              featuredImage { url altText }
-              selectedOrFirstAvailableVariant { id }
             }
           }
         }
@@ -197,7 +196,28 @@ export async function readThemivoSuggestions(
     ),
   );
   const hidden = new Set(hiddenIds.map(productGid));
-  return (collection?.products.nodes ?? [])
+  const ids = (collection?.products.nodes ?? [])
     .filter((product) => product.availableForSale && !hidden.has(product.id))
+    .map(({ id }) => id);
+  if (!ids.length) {
+    return [];
+  }
+
+  const { nodes } = unwrapStorefront(
+    await storefront.graphql(SALE_PRODUCT_CARDS_QUERY, {
+      variables: { ids },
+      cache: CacheShort(),
+    }),
+  );
+  const products = new Map(
+    nodes.flatMap((node) =>
+      node && "id" in node ? [[node.id, node] as const] : [],
+    ),
+  );
+  return ids
+    .map((id) => products.get(id))
+    .filter((product): product is ProductCardFragment =>
+      Boolean(product?.images.nodes.length),
+    )
     .slice(0, count);
 }

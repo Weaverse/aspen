@@ -1,6 +1,7 @@
 export const THEMIVO_TRANSLATION_KEYS = {
   "wishlist.title": "list.title",
   "wishlist.empty": "list.empty_body",
+  "wishlist.emptyDescription": "list.empty_body",
   "wishlist.continueShopping": "list.continue_shopping",
   "wishlist.suggestions": "list.empty_suggestions",
   "wishlist.itemCount": "list.item_count",
@@ -26,5 +27,5 @@ export const THEMIVO_TRANSLATION_KEYS = {
   "wishlist.share": "share.button",
   "wishlist.dialogClose": "list.close",
   "wishlist.dialogLoading": "list.loading",
-  "wishlist.itemAddToCart": "list.add_to_cart",
+  "wishlist.addToBag": "list.add_to_cart",
 } as const;

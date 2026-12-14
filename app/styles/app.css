@@ -24,6 +24,8 @@
   --breakpoint-xl: 80em;
   --breakpoint-2xl: 96em;
   --breakpoint-desktop: 1033px;
+  --container-wishlist-toolbar: 23rem;
+  --container-wishlist-item-actions: 36rem;
 
   --shadow-header: 0 2px 5px #0000000f;
 
@@ -269,6 +271,7 @@
     --z-storefront-dialog: 45;
     --z-storefront-dialog-priority: 50;
     --z-storefront-dialog-sheet: 60;
+    --duration-storefront-modal: 200ms;
   }
 
   /* Ensure fonts render immediately with fallback, then swap to custom */
@@ -892,7 +895,7 @@
 
 .quick-view-fade-in {
   opacity: 1;
-  animation: fade-in 0.2s ease-out both;
+  animation: fade-in var(--duration-storefront-modal) ease-out both;
 }
 
 @keyframes quick-view-fade-out {
@@ -906,7 +909,7 @@
 
 .quick-view-fade-out {
   opacity: 0;
-  animation: quick-view-fade-out 0.2s ease-in both;
+  animation: quick-view-fade-out var(--duration-storefront-modal) ease-in both;
 }
 
 @media (prefers-reduced-motion: reduce) {

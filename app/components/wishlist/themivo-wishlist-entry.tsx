@@ -17,7 +17,7 @@ export function ThemivoWishlistEntry({
 }: {
   floating?: boolean;
 }) {
-  const t = useThemivoTranslation();
+  const t = useThemivoTranslation({ respectAppearance: false });
   const {
     pcardWishlistAppearance = "aspen",
     pcardAspenShowWishlistCount = true,

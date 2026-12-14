@@ -13,6 +13,7 @@ import { WISHLIST_POSITION_CLASSES } from "./wishlist-position";
 import { useWishlist } from "./wishlist-provider";
 
 export function ProductCardWishlistButton({
+  aspenAppearance = false,
   productId,
   variantId,
   productTitle,
@@ -20,6 +21,7 @@ export function ProductCardWishlistButton({
   showOnMobile = false,
   showOnTablet = false,
 }: {
+  aspenAppearance?: boolean;
   productId: string;
   variantId?: string;
   productTitle: string;
@@ -32,7 +34,8 @@ export function ProductCardWishlistButton({
   const { pcardEnableWishlist = true, pcardWishlistAppearance = "aspen" } =
     useThemeSettings();
   const useThemivoAppearance =
-    pcardWishlistAppearance === "themivo" || Boolean(root?.themivoScriptShop);
+    Boolean(root?.themivoScriptShop) ||
+    (!aspenAppearance && pcardWishlistAppearance === "themivo");
   const appearance = useThemivoAppearance ? root?.themivoAppearance : null;
   const enabled =
     appearance?.cardEnabled ??

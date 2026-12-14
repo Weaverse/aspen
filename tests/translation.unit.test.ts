@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import enUS from "~/locales/en-us.json";
+import { localizeWishlist } from "~/locales/wishlist";
 import {
   defaultTranslation,
   type Translate,
@@ -17,6 +18,25 @@ const aspenCopyright =
   '<p>© 2026 Aspen Theme. <a href="https://www.shopify.com/?utm_campaign=poweredby&utm_medium=shopify&utm_source=onlinestore" target="_blank" rel="noopener noreferrer">Powered by Shopify</a></p>';
 
 const t: Translate = (key) => translated[key] ?? `translated:${key}`;
+
+test("Wishlist catalogs cover the English labels and retain interpolation variables", () => {
+  for (const language of ["FR", "ES"] as const) {
+    const localized = localizeWishlist(undefined, language);
+    const labels = localized?.wishlist as Record<string, string>;
+    assert.deepEqual(
+      Object.keys(labels).sort(),
+      Object.keys(enUS.wishlist).sort(),
+    );
+    for (const [key, source] of Object.entries(enUS.wishlist)) {
+      assert.ok(labels[key].trim(), `${language}: wishlist.${key}`);
+      assert.deepEqual(
+        labels[key].match(/\{\{\w+\}\}/g),
+        source.match(/\{\{\w+\}\}/g),
+        `${language}: wishlist.${key}`,
+      );
+    }
+  }
+});
 
 test("a live Studio translation wins over custom footer source copy", () => {
   const key = "themeContent.componentsLayoutFooter.newsletterTitle";

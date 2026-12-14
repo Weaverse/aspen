@@ -1,8 +1,5 @@
 import { ArrowRight, CaretLeft, CaretRight } from "@phosphor-icons/react";
-import type {
-  Product,
-  ProductSortKeys,
-} from "@shopify/hydrogen/storefront-api-types";
+import type { ProductSortKeys } from "@shopify/hydrogen/storefront-api-types";
 import { useTranslation } from "@weaverse/hydrogen/react-router";
 import clsx from "clsx";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
@@ -21,6 +18,8 @@ interface CartBestSellersProps {
   query?: string;
   reverse?: boolean;
   sortKey: ProductSortKeys;
+  suppliedProducts?: ProductCardFragment[];
+  aspenWishlistAppearance?: boolean;
 }
 
 /**
@@ -40,6 +39,8 @@ export function CartBestSellers({
   query,
   reverse,
   sortKey = "BEST_SELLING",
+  suppliedProducts,
+  aspenWishlistAppearance,
 }: CartBestSellersProps) {
   const translateText = useTranslatedText();
   const heading = translateText(
@@ -48,7 +49,8 @@ export function CartBestSellers({
   );
 
   const { t } = useTranslation();
-  const [products, setProducts] = useState<Product[]>();
+  const [fetchedProducts, setProducts] = useState<ProductCardFragment[]>();
+  const products = suppliedProducts ?? fetchedProducts;
   const queryString = useMemo(
     () =>
       Object.entries({ count: count * 2, sortKey, query, reverse })
@@ -66,13 +68,18 @@ export function CartBestSellers({
   const [canScroll, setCanScroll] = useState({ previous: false, next: false });
 
   useEffect(() => {
+    if (suppliedProducts !== undefined) {
+      return;
+    }
     const controller = new AbortController();
     fetch(productsApiPath, { signal: controller.signal })
       .then(async (response) => {
         if (!response.ok) {
           return [];
         }
-        const result = (await response.json()) as { products: Product[] };
+        const result = (await response.json()) as {
+          products: ProductCardFragment[];
+        };
         return result.products;
       })
       .catch(() => [])
@@ -82,7 +89,7 @@ export function CartBestSellers({
         }
       });
     return () => controller.abort();
-  }, [productsApiPath]);
+  }, [productsApiPath, suppliedProducts]);
 
   // Re-measure replaced cards even when the rail's own dimensions stay unchanged.
   // Product and skeleton changes can alter scrollWidth without resizing the rail.
@@ -226,6 +233,7 @@ export function CartBestSellers({
           count={count}
           layout={layout}
           products={products}
+          aspenWishlistAppearance={aspenWishlistAppearance}
         />
       </div>
     </>
@@ -239,9 +247,11 @@ function CartBestSellersContent({
   count = 4,
   products,
   layout = "drawer",
+  aspenWishlistAppearance,
 }: {
   count: CartBestSellersProps["count"];
-  products: Product[] | undefined;
+  products: ProductCardFragment[] | undefined;
+  aspenWishlistAppearance?: boolean;
   layout?: CartBestSellersProps["layout"];
 }) {
   const { t } = useTranslation();
@@ -283,9 +293,10 @@ function CartBestSellersContent({
         )}
       >
         <ProductCard
-          product={product as unknown as ProductCardFragment}
+          product={product}
+          aspenWishlistAppearance={aspenWishlistAppearance}
           contentAlignment="left"
-          flushHorizontalPadding={layout === "page"}
+          flushHorizontalPadding
           quickShopIconOnly={layout === "drawer"}
         />
       </div>
