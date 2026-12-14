@@ -27,29 +27,35 @@ const bundle = await build({
         const cart=buildOptimisticAddCart([input(quantity)]);
         return {...cart,id:'cart-1',updatedAt:new Date(Date.UTC(2026,10,16,0,0,sequence)).toISOString(),isOptimistic:false,lines:{...cart.lines,nodes:cart.lines.nodes.map(line=>({...line,id:'line-1',isOptimistic:false}))}};
       }
-      function Fixture({quantity:requested}) {
+      function Fixture({quantity:requested, groupedRemoval}) {
         const {quantity,setQuantity}=useProductQuantity(variant);
         const {cart:initialCart}=useLoaderData();
         const cart=useCart();
         const total=cart?.totalQuantity ?? 0;
         const lineQuantity=cart?.lines.nodes[0]?.quantity ?? 0;
         useLayoutEffect(()=>{window.quantities.push({total,lineQuantity});},[total,lineQuantity]);
-        return <><CartStoreSync initialCart={initialCart}/><button onClick={()=>setQuantity(requested)}>Select quantity</button><output data-test='cart-quantity'>{lineQuantity}</output><AddToCartButton data-test='add' cartOpenTiming='manual' lines={[input(quantity)]}>Add to cart</AddToCartButton></>;
+        return <><CartStoreSync initialCart={initialCart}/><button onClick={()=>setQuantity(requested)}>Select quantity</button><output data-test='cart-quantity'>{lineQuantity}</output><AddToCartButton data-test='add' cartOpenTiming='manual' lines={[input(quantity)]}>Add to cart</AddToCartButton>{groupedRemoval && <button onClick={()=>useCartStore.getState().stageLineRemoval('line-1',['line-1','restored'])}>Remove grouped row</button>}</>;
       }
-      window.start=({existing,quantity,reject})=>{
+      window.start=({existing,quantity,reject,groupedRemoval})=>{
         let currentCart=existing ? makeCart(existing,0) : null;
+        if(groupedRemoval){currentCart.lines.nodes.push({...currentCart.lines.nodes[0],id:'restored',quantity:2});currentCart.totalQuantity+=2;}
         let firstLoad=true, sequence=0;
         useCartStore.setState({serverCart:currentCart,isResolved:true});
         useCartStore.setState({inventoryPolicies:new Map([[variant.id,'DENY']])});
         window.quantities=[];window.requests=[];window.loaders=[];
         const router=createMemoryRouter([
-          {id:'root',path:'/',element:<Fixture quantity={quantity}/>,loader:()=>{
+          {id:'root',path:'/',element:<Fixture quantity={quantity} groupedRemoval={groupedRemoval}/>,loader:()=>{
             if(firstLoad){firstLoad=false;return {cart:currentCart};}
             return new Promise(resolve=>window.loaders.push(()=>resolve({cart:currentCart})));
           }},
           {path:'/cart',action:async({request})=>{
             const formData=await request.formData();
-            const {inputs}=CartForm.getFormInput(formData);
+            const {action,inputs}=CartForm.getFormInput(formData);
+            if(action===CartForm.ACTIONS.LinesRemove){
+              window.requests.push({lineIds:inputs.lineIds});
+              currentCart={...currentCart,updatedAt:new Date(Date.UTC(2026,10,16,0,0,++sequence)).toISOString(),totalQuantity:0,lines:{nodes:[]}};
+              return {cart:currentCart};
+            }
             window.requests.push({quantity:inputs.lines[0].quantity,token:formData.get('cartStageToken')});
             await new Promise(resolve=>{window.finishAction=resolve;});
             if(reject) return {userErrors:[{message:'Rejected'}]};
@@ -85,6 +91,25 @@ const bundle = await build({
       },
     },
   ],
+});
+
+test("one cart mutation removes all Shopify lines behind a grouped row", async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    await page.setContent('<div id="root"></div>');
+    await page.addScriptTag({ content: bundle.outputFiles[0].text });
+    await page.evaluate(() =>
+      window.start({ existing: 1, quantity: 1, groupedRemoval: true }),
+    );
+    await page.getByRole("button", { name: "Remove grouped row" }).click();
+    await expect
+      .poll(() => page.evaluate(() => window.requests))
+      .toEqual([{ lineIds: ["line-1", "restored"] }]);
+    await expect(page.locator('[data-test="cart-quantity"]')).toHaveText("0");
+  } finally {
+    await browser.close();
+  }
 });
 
 for (const scenario of [

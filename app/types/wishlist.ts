@@ -32,6 +32,20 @@ export type ThemivoList = {
 
 export const THEMIVO_CART_TRANSFER_ATTRIBUTE = "_aspen_wishlist_transfer";
 
+export function isRestoreCartGroupMember(line: {
+  attributes?: readonly { key: string }[];
+  sellingPlanAllocation?: unknown;
+  merchandise?: { quantityRule?: { minimum: number; increment: number } };
+}) {
+  const rule = line.merchandise?.quantityRule;
+  return (
+    Boolean(line.merchandise) &&
+    line.sellingPlanAllocation === null &&
+    (!rule || (rule.minimum === 1 && rule.increment === 1)) &&
+    !line.attributes?.some(({ key }) => key !== THEMIVO_CART_TRANSFER_ATTRIBUTE)
+  );
+}
+
 export function canSaveCartLineForLater(line: {
   quantity: number;
   attributes?: readonly { key: string }[] | null;

@@ -45,10 +45,12 @@ const bundle = await build({
         builder.onResolve(
           {
             filter:
-              /^~\/components\/(money|shopify-image)$|^@shopify\/hydrogen$|^@weaverse\/hydrogen(?:\/react-router)?$|^react-router$|^react-use\/esm\/useScroll$|^~\/(hooks|utils|components\/(button|link|image|loyalty|subscriptions))|^\.\/cart-(best-sellers|line-qty-adjust|sync|summary-actions)$|^\.\/store$|^\.\.\/layout\/cart-drawer$/,
+              /^~\/components\/(money|shopify-image)$|^@shopify\/hydrogen$|^@weaverse\/hydrogen(?:\/react-router)?$|^react-router$|^react-use\/esm\/useScroll$|^~\/(hooks|utils|components\/(link|image|loyalty|subscriptions))|^\.\/cart-(best-sellers|line-qty-adjust|saved-for-later|sync|summary-actions)$|^\.\/store$|^\.\.\/layout\/cart-drawer$/,
           },
           ({ path }) =>
-            path === "~/utils/cart-code" || path === "~/utils/cn"
+            path === "~/utils/cart-code" ||
+            path === "~/utils/cn" ||
+            path === "~/utils/const"
               ? undefined
               : { path, namespace: "fixture" },
         );
@@ -70,7 +72,8 @@ const bundle = await build({
             export const useCartFetcherSync = () => {};
             export const calculateAspectRatio = () => "1/1";
             export const toggleCartDrawer = () => {};
-            export const Button = ({children,disabled}) => <button disabled={disabled}>{children}</button>;
+            export const SaveCartLineForLater = () => null;
+            export const useSavedCartTransferPending = () => false;
             export const Link = ({children}) => <a>{children}</a>;
             export const Image = () => null;
             export const LoyaltyPointsHint = () => null;

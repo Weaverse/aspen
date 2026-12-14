@@ -122,6 +122,10 @@ const mutations: [
     (cart) =>
       cart.updateLines([{ id: "gid://shopify/CartLine/1", quantity: 2 }]),
   ],
+  [
+    "clearRestoreReceipt",
+    (cart) => cart.clearRestoreReceipt("gid://shopify/CartLine/1"),
+  ],
   ["removeLines", (cart) => cart.removeLines(["gid://shopify/CartLine/1"])],
   ["updateDiscountCodes", (cart) => cart.updateDiscountCodes(["TEST"])],
   ["updateNote", (cart) => cart.updateNote("Leave at the door")],
@@ -151,22 +155,26 @@ function mutationFixture(
   const request = new Request("https://store.example/fr-fr/cart", {
     headers: { Cookie: "cart=test?key=secret" },
   });
+  const requests: unknown[] = [];
   const storefront = Object.assign(checkoutStorefront(request), {
-    graphql: async () => ({
-      data: {
-        cart: original,
-        cartCreate: payload,
-        cartBuyerIdentityUpdate: payload,
-        cartLinesAdd: payload,
-        cartLinesUpdate: payload,
-        cartLinesRemove: payload,
-        cartDiscountCodesUpdate: payload,
-        cartNoteUpdate: payload,
-        cartGiftCardCodesAdd: payload,
-        cartGiftCardCodesRemove: payload,
-      },
-      headers: new Headers(),
-    }),
+    graphql: async (_query: unknown, options?: { variables?: unknown }) => {
+      requests.push(options?.variables);
+      return {
+        data: {
+          cart: original,
+          cartCreate: payload,
+          cartBuyerIdentityUpdate: payload,
+          cartLinesAdd: payload,
+          cartLinesUpdate: payload,
+          cartLinesRemove: payload,
+          cartDiscountCodesUpdate: payload,
+          cartNoteUpdate: payload,
+          cartGiftCardCodesAdd: payload,
+          cartGiftCardCodesRemove: payload,
+        },
+        headers: new Headers(),
+      };
+    },
   });
   const gateway = createAspenCart({
     request,
@@ -174,8 +182,21 @@ function mutationFixture(
     getCustomerAccessToken:
       typeof token === "function" ? token : async () => token,
   });
-  return { gateway, original };
+  return { gateway, original, requests };
 }
+
+test("clearing a restore receipt does not send an absolute cart quantity", async () => {
+  const { gateway, requests } = mutationFixture(null);
+  const id = "gid://shopify/CartLine/1";
+  const result = await gateway.clearRestoreReceipt(id);
+  assert.ok(result.cart);
+  assert.deepEqual(requests, [
+    {
+      cartId: gateway.getCartId(),
+      lines: [{ id, attributes: [] }],
+    },
+  ]);
+});
 
 for (const [name, mutate] of mutations) {
   for (const token of ["signed-in-token", null]) {

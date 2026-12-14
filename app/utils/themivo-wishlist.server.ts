@@ -4,6 +4,7 @@ import type { AppLoadContext } from "react-router";
 import type { CartApiQueryFragment } from "~/graphql/storefront-types";
 import {
   canSaveCartLineForLater,
+  isRestoreCartGroupMember,
   THEMIVO_CART_TRANSFER_ATTRIBUTE,
   type ThemivoItem,
   type ThemivoList,
@@ -978,15 +979,51 @@ export async function transferThemivoCartItem(
 
   return serializeCartTransfer(context, shopper, async () => {
     await mergeGuest(context, shopper);
-    return intent === "save"
-      ? saveCartItem(context, shopper, form.get("lineId"), listName)
-      : restoreCartItem(
-          context,
-          shopper,
-          form,
-          intent === "discard",
+    if (intent === "save") {
+      return saveCartItem(context, shopper, form, listName);
+    }
+    const products = form.getAll("productId");
+    const variants = form.getAll("variantId");
+    if (
+      !products.length ||
+      (products.length > 1 &&
+        (intent !== "restore" || variants.length !== products.length))
+    ) {
+      throw new ThemivoError("bad_request", 400);
+    }
+    const items = products.map((product, index) => {
+      const variant = String(variants[index] ?? "");
+      return {
+        productId: numericId(String(product), "Product"),
+        variantId: variant ? numericId(variant, "ProductVariant") : "",
+      };
+    });
+    const seen = new Set<string>();
+    let result: Awaited<ReturnType<typeof restoreCartItem>> = { cart: null };
+    for (const item of items) {
+      const key = `${item.productId}:${item.variantId}`;
+      if (seen.has(key)) {
+        continue;
+      }
+      seen.add(key);
+      try {
+        result = await restoreCartItem(context, shopper, item, {
+          discard: intent === "discard",
           resolveMerchandise,
-        );
+        });
+      } catch (error) {
+        // Keep the cart from earlier successful restores, including a new
+        // cart whose cookie still needs to be sent in this action's response.
+        if (!result.cart) {
+          throw error;
+        }
+        return { cart: result.cart, wishlistError: themivoErrorKey(error) };
+      }
+      if ("wishlistError" in result && result.wishlistError) {
+        break;
+      }
+    }
+    return result;
   });
 }
 
@@ -1014,18 +1051,28 @@ async function serializeCartTransfer<T>(
 async function saveCartItem(
   context: Context,
   shopper: Shopper,
-  lineId: FormDataEntryValue | null,
+  form: FormData,
   listName: string,
 ) {
   const { cart, session } = context;
   const current = await cart.get();
-  const line = current?.lines?.nodes?.find(({ id }) => id === lineId);
+  const line = current?.lines?.nodes?.find(
+    ({ id }) => id === form.get("lineId"),
+  );
   if (!current || !line || !canSaveCartLineForLater(line)) {
     return { cart: current };
   }
+  const lines = getCartLinesToSave(current, line, form.get("variantId"));
   const productId = numericId(line.merchandise.product.id, "Product");
   const variantId = numericId(line.merchandise.id, "ProductVariant");
-  const quantity = line.quantity;
+  const quantity = lines.reduce((total, entry) => total + entry.quantity, 0);
+  if (!canSaveCartLineForLater({ ...line, quantity })) {
+    throw new ThemivoError("bad_request", 400);
+  }
+  const displayedQuantity = form.get("cartQuantity");
+  if (displayedQuantity !== null && displayedQuantity !== String(quantity)) {
+    return { cart: current, wishlistError: "wishlist.cartChangedDuringSave" };
+  }
 
   const [saved, rules] = await Promise.all([
     savedCartList(context, shopper),
@@ -1038,6 +1085,16 @@ async function saveCartItem(
     item.productId === productId && item.variantId === variantId;
   const alreadySaved = () => new ThemivoError("cart_item_already_saved", 409);
   const existing = saved?.items.find(matchesVariant);
+  const requireCompleteGroup = !existing && lines.length > 1;
+  if (requireCompleteGroup) {
+    const source = await inspectCartSaveSource(cart, current.id, lines, true);
+    if (!source.lineIds) {
+      return {
+        cart: source.cart,
+        wishlistError: "wishlist.cartChangedDuringSave",
+      };
+    }
+  }
   const now = Date.now();
   const previous = session.get(PENDING_CART_SAVE) as
     | Record<string, number>
@@ -1057,7 +1114,13 @@ async function saveCartItem(
     await storeKey(context),
     shopper.path,
     current.id,
-    line.id,
+    lines.length === 1
+      ? line.id
+      : JSON.stringify(
+          lines
+            .map((entry) => [entry.id, entry.quantity])
+            .sort(([a], [b]) => String(a).localeCompare(String(b))),
+        ),
     listId,
     productId,
     variantId,
@@ -1142,26 +1205,70 @@ async function saveCartItem(
     }
   }
 
-  const updated = await removeSavedCartLine(cart, current.id, line);
-  if (recoveryKey) {
-    delete pending[recoveryKey];
-    if (Object.keys(pending).length) {
-      session.set(PENDING_CART_SAVE, pending);
-    } else {
-      session.unset(PENDING_CART_SAVE);
-    }
+  const removal = await removeSavedCartLines(
+    cart,
+    current.id,
+    lines,
+    requireCompleteGroup,
+  );
+  if (removal.sourceChanged) {
+    // Themivo's DELETE is keyed by variant and can remove a concurrent
+    // replacement. Preserve the saved entry and the original retry receipt.
+    return {
+      cart: removal.cart,
+      wishlistError: "wishlist.cartTransferIncomplete",
+    };
   }
-  return { cart: updated };
+  clearCartSaveReceipt(session, pending, recoveryKey);
+  return { cart: removal.cart };
+}
+
+function clearCartSaveReceipt(
+  session: Context["session"],
+  pending: Record<string, number>,
+  recoveryKey: string | undefined,
+) {
+  if (!recoveryKey) {
+    return;
+  }
+  delete pending[recoveryKey];
+  if (Object.keys(pending).length) {
+    session.set(PENDING_CART_SAVE, pending);
+  } else {
+    session.unset(PENDING_CART_SAVE);
+  }
 }
 
 function cartSaveIncomplete() {
   return new ThemivoError("cart_transfer_incomplete", 409);
 }
 
-async function removeSavedCartLine(
+function getCartLinesToSave(
+  cart: CartApiQueryFragment,
+  line: RestoredCartLine,
+  groupVariant: FormDataEntryValue | null,
+) {
+  if (!groupVariant) {
+    return [line];
+  }
+  if (groupVariant !== line.merchandise.id || !isRestoreCartGroupMember(line)) {
+    throw cartSaveIncomplete();
+  }
+  const group = cart.lines.nodes.filter(
+    (entry) =>
+      entry.merchandise.id === groupVariant && isRestoreCartGroupMember(entry),
+  );
+  if (group.length < 2 || !group.some((entry) => entry.attributes.length > 0)) {
+    throw cartSaveIncomplete();
+  }
+  return group;
+}
+
+async function inspectCartSaveSource(
   cart: Context["cart"],
   cartId: string,
-  line: CartApiQueryFragment["lines"]["nodes"][number],
+  lines: RestoredCartLine[],
+  requireCompleteGroup: boolean,
 ) {
   const latest = await cart.get().catch(() => {
     throw cartSaveIncomplete();
@@ -1169,42 +1276,83 @@ async function removeSavedCartLine(
   if (!latest || latest.id !== cartId) {
     throw cartSaveIncomplete();
   }
-  const current = latest.lines?.nodes?.find(({ id }) => id === line.id);
-  if (!current) {
-    return latest;
+  const variantId = lines[0].merchandise.id;
+  const group = requireCompleteGroup
+    ? latest.lines.nodes.filter(
+        (entry) =>
+          entry.merchandise.id === variantId && isRestoreCartGroupMember(entry),
+      )
+    : latest.lines.nodes;
+  if (requireCompleteGroup && group.length !== lines.length) {
+    return { cart: latest, lineIds: null };
   }
-  if (
-    !canSaveCartLineForLater(current) ||
-    current.quantity !== line.quantity ||
-    current.merchandise.id !== line.merchandise.id ||
-    current.merchandise.product.id !== line.merchandise.product.id
-  ) {
-    throw cartSaveIncomplete();
+  const removing = new Set<string>();
+  for (const line of lines) {
+    const current = group.find(({ id }) => id === line.id);
+    if (!current) {
+      if (requireCompleteGroup) {
+        return { cart: latest, lineIds: null };
+      }
+      continue;
+    }
+    if (
+      !canSaveCartLineForLater(current) ||
+      current.quantity !== line.quantity ||
+      current.merchandise.id !== line.merchandise.id ||
+      current.merchandise.product.id !== line.merchandise.product.id
+    ) {
+      if (requireCompleteGroup) {
+        return { cart: latest, lineIds: null };
+      }
+      throw cartSaveIncomplete();
+    }
+    removing.add(line.id);
   }
-  const result = await cart.removeLines([line.id]).catch(() => {
+  return { cart: latest, lineIds: removing };
+}
+
+async function removeSavedCartLines(
+  cart: Context["cart"],
+  cartId: string,
+  lines: RestoredCartLine[],
+  requireCompleteGroup: boolean,
+) {
+  const latest = await inspectCartSaveSource(
+    cart,
+    cartId,
+    lines,
+    requireCompleteGroup,
+  );
+  if (!latest.lineIds?.size) {
+    return { cart: latest.cart, sourceChanged: !latest.lineIds };
+  }
+  const removing = latest.lineIds;
+  const result = await cart.removeLines([...removing]).catch(() => {
     throw cartSaveIncomplete();
   });
   if (
     result.errors?.length ||
     result.userErrors?.length ||
     !result.cart?.lines ||
-    result.cart.lines.nodes.some(({ id }) => id === line.id)
+    result.cart.lines.nodes.some(({ id }) => removing.has(id))
   ) {
     throw cartSaveIncomplete();
   }
-  return result.cart;
+  return { cart: result.cart, sourceChanged: false };
 }
 
 async function restoreCartItem(
   context: Context,
   shopper: Shopper,
-  form: FormData,
-  discard: boolean,
-  resolveMerchandise?: (item: ThemivoItem) => Promise<string | null>,
+  { productId, variantId }: { productId: string; variantId: string },
+  {
+    discard,
+    resolveMerchandise,
+  }: {
+    discard: boolean;
+    resolveMerchandise?: (item: ThemivoItem) => Promise<string | null>;
+  },
 ) {
-  const productId = numericId(String(form.get("productId") ?? ""), "Product");
-  const variant = String(form.get("variantId") ?? "");
-  const variantId = variant ? numericId(variant, "ProductVariant") : "";
   const saved = await savedCartList(context, shopper);
   const item = saved?.items.find(
     (entry) => entry.productId === productId && entry.variantId === variantId,
@@ -1234,6 +1382,7 @@ async function restoreCartItem(
   }
 
   const { cart } = context;
+  const { id: listId } = saved;
   const marker = JSON.stringify([saved.id, productId, variantId, item.addedAt]);
   let current = await cart.get();
   const findTransferredLine = (cartData: typeof current) =>
@@ -1250,12 +1399,8 @@ async function restoreCartItem(
   if (!merchandiseId) {
     throw new ThemivoError("not_found", 404);
   }
-  const incomplete = (cartData: typeof current) => ({
-    cart: cartData,
-    wishlistError: "wishlist.cartTransferIncomplete",
-  });
   if (alreadyAdded && alreadyAdded.quantity > item.quantity) {
-    return incomplete(current);
+    return incompleteCartRestore(current);
   }
   // Themivo serializes deletes across workers: only the winner may mutate the cart.
   // A cart marker alone cannot prevent two workers from adding simultaneously.
@@ -1264,7 +1409,7 @@ async function restoreCartItem(
     return { cart: await cart.get() };
   }
   if (claim?.changed !== true) {
-    return incomplete(current);
+    return incompleteCartRestore(current);
   }
   try {
     // A previous worker may have re-saved a remainder after a partial add.
@@ -1272,10 +1417,26 @@ async function restoreCartItem(
     current = await cart.get();
     alreadyAdded = findTransferredLine(current);
   } catch {
-    return incomplete(current);
+    return incompleteCartRestore(current);
   }
   if (alreadyAdded && alreadyAdded.quantity > item.quantity) {
-    return incomplete(current);
+    return incompleteCartRestore(current);
+  }
+  const plainLine = current?.lines.nodes.find((line) =>
+    isPlainCartLine(line, merchandiseId),
+  );
+  // Multiple units can partially transfer. Keep the quantity receipt so a
+  // delayed worker that claims a re-saved remainder cannot add the original
+  // quantity again. Themivo's delete does not claim a specific revision.
+  if (item.quantity === 1 && current && plainLine && !alreadyAdded) {
+    return restoreSingleUnit(cart, current, plainLine, saveUnrestoredQuantity);
+  }
+
+  function saveUnrestoredQuantity(quantity: number) {
+    return mutate(context, shopper, "/items", {
+      method: "POST",
+      body: { listId, productId, variantId, quantity },
+    });
   }
   let updated = current;
   if (alreadyAdded?.quantity !== item.quantity) {
@@ -1297,7 +1458,7 @@ async function restoreCartItem(
     } catch {
       // The write may have succeeded before the connection failed. Do not
       // re-save an uncertain transfer and make another add possible.
-      return incomplete(current);
+      return incompleteCartRestore(current);
     }
     updated = result.cart ?? current;
     if (
@@ -1316,22 +1477,115 @@ async function restoreCartItem(
         const remaining = item.quantity - accepted;
         if (remaining > 0) {
           try {
-            await mutate(context, shopper, "/items", {
-              method: "POST",
-              body: {
-                listId: saved.id,
-                productId,
-                variantId,
-                quantity: remaining,
-              },
-            });
+            await saveUnrestoredQuantity(remaining);
           } catch {
-            return incomplete(updated);
+            return incompleteCartRestore(updated);
           }
         }
       }
-      return incomplete(updated);
+      return incompleteCartRestore(updated);
     }
   }
-  return { cart: updated };
+  const restored = findTransferredLine(updated);
+  if (!updated || !restored) {
+    return incompleteCartRestore(updated);
+  }
+  return finishCartRestore(cart, updated, restored, merchandiseId);
+}
+
+function incompleteCartRestore(cart: CartApiQueryFragment | null) {
+  return { cart, wishlistError: "wishlist.cartTransferIncomplete" };
+}
+
+async function restoreSingleUnit(
+  cart: Context["cart"],
+  current: CartApiQueryFragment,
+  line: RestoredCartLine,
+  saveUnrestoredQuantity: (quantity: number) => Promise<unknown>,
+) {
+  const result = await cart
+    .addLines([{ merchandiseId: line.merchandise.id, quantity: 1 }])
+    .catch(() => null);
+  const latest = result?.cart ?? current;
+  const outcome = classifyRestoreUnit(result, line, latest);
+  if (outcome === "added") {
+    return { cart: latest };
+  }
+  if (outcome === "rejected") {
+    await saveUnrestoredQuantity(1).catch(() => undefined);
+  }
+  return incompleteCartRestore(latest);
+}
+
+type RestoredCartLine = CartApiQueryFragment["lines"]["nodes"][number];
+
+function classifyRestoreUnit(
+  result: Awaited<ReturnType<Context["cart"]["addLines"]>> | null,
+  line: RestoredCartLine,
+  latest: CartApiQueryFragment,
+): "added" | "rejected" | "unknown" {
+  if (!result || result.errors?.length) {
+    return "unknown";
+  }
+  if (result.userErrors?.length) {
+    return !result.cart ||
+      result.userErrors.every(
+        ({ field }) => field?.[0] === "lines" && field[1] === "0",
+      )
+      ? "rejected"
+      : "unknown";
+  }
+  const merchandiseId = line.merchandise.id;
+  const nextLine = latest.lines.nodes.find((entry) =>
+    isPlainCartLine(entry, merchandiseId),
+  );
+  if (
+    result.warnings?.some(
+      ({ code, target }) =>
+        (code === "MERCHANDISE_NOT_ENOUGH_STOCK" ||
+          code === "MERCHANDISE_OUT_OF_STOCK") &&
+        (!target ||
+          target === merchandiseId ||
+          target === line.id ||
+          target === nextLine?.id),
+    )
+  ) {
+    return "rejected";
+  }
+  return result.cart ? "added" : "unknown";
+}
+
+function isOneTimeVariant(line: RestoredCartLine, merchandiseId: string) {
+  return (
+    line.merchandise.id === merchandiseId &&
+    "sellingPlanAllocation" in line &&
+    line.sellingPlanAllocation === null
+  );
+}
+
+function isPlainCartLine(line: RestoredCartLine, merchandiseId: string) {
+  return !line.attributes?.length && isOneTimeVariant(line, merchandiseId);
+}
+
+async function finishCartRestore(
+  cart: Context["cart"],
+  current: CartApiQueryFragment,
+  restored: RestoredCartLine,
+  merchandiseId: string,
+) {
+  const isRegularLine = (line: RestoredCartLine) =>
+    isPlainCartLine(line, merchandiseId);
+  // A merge based on the quantity snapshot can overwrite a concurrent add.
+  // Keep the separately tracked line when the cart already has a plain one.
+  if (
+    restored.attributes.length !== 1 ||
+    !isOneTimeVariant(restored, merchandiseId) ||
+    current.lines.nodes.some(isRegularLine)
+  ) {
+    return { cart: current };
+  }
+  const result = await cart.clearRestoreReceipt(restored.id).catch(() => null);
+  const latest =
+    result?.cart ?? (await cart.get().catch(() => current)) ?? current;
+  return { cart: latest };
 }

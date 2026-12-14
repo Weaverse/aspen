@@ -1006,7 +1006,7 @@ export const themeSchema: WeaverseThemeSchema = {
           name: "pcardWishlistAppearance",
           label: "Wishlist appearance",
           helpText:
-            "Controls the header wishlist icon and wishlist button styles on product cards, Main Product, Featured Product, and Quick View.",
+            "Controls wishlist button styles and the header icon, plus labels and empty states on wishlist surfaces and the cart Save for later label.",
           configs: {
             options: [
               { value: "aspen", label: "Aspen" },

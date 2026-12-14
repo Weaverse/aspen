@@ -1,3 +1,4 @@
+import { CART_DRAWER_BEST_SELLER_COUNT } from "~/utils/const";
 import { PRIMARY_ACTION_DESKTOP_HOVER } from "~/components/button";
 import * as Dialog from "@radix-ui/react-dialog";
 import { useTranslation } from "@weaverse/hydrogen/react-router";
@@ -11,6 +12,7 @@ import { useTranslatedThemeSettings } from "~/hooks/use-translated-theme-setting
 import { getCartMutationError } from "~/utils/cart-error";
 import { CartBestSellers } from "./cart-best-sellers";
 import { CartCodeForm } from "./cart-code-form";
+import { getCartDisplayLines } from "./cart-display-lines";
 import { CartLineItem, PriceLoadingSpinner } from "./cart-line-item";
 import { CartPageNote } from "./cart-page-note";
 import { useSavedCartTransferPending } from "./cart-saved-for-later";
@@ -366,7 +368,8 @@ export function CartLines({
   lines: CartLine[];
   discountCodes: CartApiQueryFragment["discountCodes"];
 }) {
-  const currentLines = cartLines;
+  const rows = getCartDisplayLines(cartLines);
+  const keys = getCartLineRenderKeys(rows.map(({ line }) => line));
   const scrollRef = useRef(null);
   const { y } = useScroll(scrollRef);
 
@@ -385,10 +388,11 @@ export function CartLines({
           layout === "drawer" && "grid gap-6",
         )}
       >
-        {currentLines.map((line, index) => (
+        {rows.map(({ line, members }, index) => (
           <CartLineItem
-            key={getCartLineRenderKeys(currentLines)[index]}
+            key={keys[index]}
             line={line}
+            members={members}
             layout={layout}
             discountCodes={discountCodes}
           />
@@ -448,7 +452,7 @@ export function CartEmpty({
       {enableCartBestSellers && layout === "drawer" && (
         <div className="grid gap-4">
           <CartBestSellers
-            count={4}
+            count={CART_DRAWER_BEST_SELLER_COUNT}
             heading={t("cart.shopBestSellers")}
             layout={layout}
             sortKey="BEST_SELLING"

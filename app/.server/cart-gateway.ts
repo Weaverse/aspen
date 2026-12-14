@@ -8,6 +8,7 @@ import {
 import type {
   CartBuyerIdentityInput,
   CartInput,
+  CartLineUpdateInput,
 } from "@shopify/hydrogen/storefront-api-types";
 import type { CartApiQueryFragment } from "~/graphql/storefront-types";
 import { CART_FRAGMENT, cartHandlers } from "./cart";
@@ -17,6 +18,7 @@ export type CartMutationResult = {
   cart?: CartApiQueryFragment | null;
   userErrors?: Array<{ message: string; code?: string; field?: string[] }>;
   errors?: Array<{ message: string }>;
+  warnings?: { code: string; target?: string }[];
 };
 const BUYER = gql(
   `mutation AspenCartBuyer($cartId: ID!, $buyerIdentity: CartBuyerIdentityInput!) {
@@ -66,6 +68,21 @@ const GIFT_REMOVE = gql(
 const CREATE = gql(
   `mutation AspenCartCreate($input: CartInput!) {
   cartCreate(input: $input) {
+    cart {
+      ...CartFragment
+    }
+    userErrors {
+      message
+      code
+      field
+    }
+  }
+}`,
+  [CART_FRAGMENT],
+);
+const CLEAR_RESTORE_RECEIPT = gql(
+  `mutation AspenUpdateRestoredLines($cartId: ID!, $lines: [CartLineUpdateInput!]!) {
+  cartLinesUpdate(cartId: $cartId, lines: $lines) {
     cart {
       ...CartFragment
     }
@@ -247,6 +264,24 @@ export function createAspenCart({
       mutate({ intent: "add", lines }),
     updateLines: (lines: CartUpdatePayload["lines"]) =>
       mutate({ intent: "update", lines }),
+    async clearRestoreReceipt(lineId: string) {
+      if (!id) {
+        return { cart: null, userErrors: [] };
+      }
+      const token = await getCustomerAccessToken();
+      if (token === undefined) {
+        return accountUnavailable();
+      }
+      // The JSON route requires a quantity. Clear attributes without replacing it.
+      const lines: CartLineUpdateInput[] = [{ id: lineId, attributes: [] }];
+      const result = await storefront.graphql(CLEAR_RESTORE_RECEIPT, {
+        variables: { cartId: id, lines },
+      });
+      return mutationResult(
+        { ...result.data?.cartLinesUpdate, errors: result.errors },
+        token,
+      );
+    },
     removeLines: (lineIds: string[]) =>
       mutate({
         intent: "remove",

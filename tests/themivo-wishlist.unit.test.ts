@@ -203,6 +203,107 @@ test("a product-level heart stays active after a round trip through Saved for la
   assert.equal(entries.filter(({ listId }) => listId === saved.id).length, 1);
 });
 
+for (const failSecond of [false, true]) {
+  test(`bulk restore preserves quantities and an existing result when a later claim ${failSecond ? "fails" : "succeeds"}`, async (t) => {
+    const ctx = context("wishlist-bulk-restore", true);
+    const savedId = "l_saved";
+    const entries = ["123", "456"].map((variantId, index) => ({
+      listId: savedId,
+      productId: "632910392",
+      variantId,
+      quantity: index + 2,
+      addedAt: 100 + index,
+    }));
+    type Line = {
+      id: string;
+      merchandise: { id: string };
+      sellingPlanAllocation: null;
+      quantity: number;
+      attributes: { key: string; value: string }[];
+    };
+    const lines: Line[] = [];
+    const cart = () => ({ id: "cart", lines: { nodes: [...lines] } });
+    Object.assign(ctx, {
+      cart: {
+        get: async () => (lines.length ? cart() : null),
+        addLines: async (
+          added: (Pick<Line, "quantity" | "attributes"> & {
+            merchandiseId: string;
+          })[],
+        ) => {
+          for (const { merchandiseId, ...line } of added) {
+            lines.push({
+              ...line,
+              id: merchandiseId,
+              merchandise: { id: merchandiseId },
+              sellingPlanAllocation: null,
+            });
+          }
+          return { cart: cart() };
+        },
+        clearRestoreReceipt: async (lineId: string) => {
+          const line = lines.find(({ id }) => id === lineId);
+          assert.ok(line);
+          line.attributes = [];
+          return { cart: cart() };
+        },
+      },
+    });
+    const claims: string[] = [];
+    t.mock.method(
+      globalThis,
+      "fetch",
+      async (url: string, init: RequestInit) => {
+        if (url.endsWith("/lists")) {
+          return Response.json({
+            lists: [
+              {
+                id: savedId,
+                kind: "saved_for_later",
+                role: "owner",
+                items: entries,
+              },
+            ],
+          });
+        }
+        assert.equal(init.method, "DELETE");
+        const { variantId } = JSON.parse(String(init.body)) as {
+          variantId: string;
+        };
+        claims.push(variantId);
+        if (failSecond && variantId === "456") {
+          return Response.json({ error: "rate_limited" }, { status: 429 });
+        }
+        entries.splice(
+          entries.findIndex((entry) => entry.variantId === variantId),
+          1,
+        );
+        return Response.json({ changed: true });
+      },
+    );
+    const fields = new FormData();
+    for (const variantId of ["123", "123", "456"]) {
+      fields.append("productId", productId);
+      fields.append("variantId", `gid://shopify/ProductVariant/${variantId}`);
+    }
+    const result = await transferThemivoCartItem(ctx, "restore", fields);
+    assert.equal(result.cart?.id, "cart");
+    assert.deepEqual(claims, ["123", "456"]);
+    assert.deepEqual(
+      lines.map(({ quantity }) => quantity),
+      failSecond ? [2] : [2, 3],
+    );
+    assert.equal(
+      result.wishlistError,
+      failSecond ? "wishlist.rateLimited" : undefined,
+    );
+    assert.deepEqual(
+      entries.map(({ variantId }) => variantId),
+      failSecond ? ["456"] : [],
+    );
+  });
+}
+
 test("restoring a product-only save resolves merchandise before claiming its original entry", async (t) => {
   const ctx = context("wishlist-restore-product-only", true);
   const item = {
@@ -213,12 +314,49 @@ test("restoring a product-only save resolves merchandise before claiming its ori
     addedAt: 100,
   };
   const events: string[] = [];
+  const merchandiseId = "gid://shopify/ProductVariant/123";
   const get = t.mock.fn(async () => ({ id: "cart", lines: { nodes: [] } }));
-  const addLines = t.mock.fn(async (lines: unknown[]) => {
+  const addLines = t.mock.fn(async (lines: { quantity: number }[]) => {
     events.push("cart");
-    return { cart: { id: "cart", lines: { nodes: lines } } };
+    return {
+      cart: {
+        id: "cart",
+        lines: {
+          nodes: lines.map((line) => ({
+            ...line,
+            id: "line",
+            merchandise: { id: merchandiseId },
+            sellingPlanAllocation: null,
+          })),
+        },
+      },
+    };
   });
-  Object.assign(ctx, { cart: { get, addLines } });
+  const updateLines = t.mock.fn(
+    async ([line]: { id: string; attributes: [] }[]) => ({
+      cart: {
+        id: "cart",
+        lines: {
+          nodes: [
+            {
+              ...line,
+              merchandise: { id: merchandiseId },
+              sellingPlanAllocation: null,
+              quantity: 1,
+            },
+          ],
+        },
+      },
+    }),
+  );
+  Object.assign(ctx, {
+    cart: {
+      get,
+      addLines,
+      clearRestoreReceipt: (id: string) =>
+        updateLines([{ id, attributes: [] }]),
+    },
+  });
   t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
     if (url.endsWith("/lists")) {
       return Response.json({
@@ -253,7 +391,6 @@ test("restoring a product-only save resolves merchandise before claiming its ori
     { code: "not_found" },
   );
   assert.deepEqual(events, []);
-  const merchandiseId = "gid://shopify/ProductVariant/123";
   const result = await transferThemivoCartItem(
     ctx,
     "restore",
@@ -266,6 +403,9 @@ test("restoring a product-only save resolves merchandise before claiming its ori
     },
   );
   assert.equal(result.wishlistError, undefined);
+  assert.deepEqual(updateLines.mock.calls[0].arguments[0], [
+    { id: "line", attributes: [] },
+  ]);
   assert.deepEqual(events, ["resolve", "claim", "cart"]);
   assert.deepEqual(addLines.mock.calls[0].arguments[0], [
     {
@@ -1164,6 +1304,195 @@ for (const scenario of [
   });
 }
 
+for (const scenario of [
+  "success",
+  "stale quantity",
+  "changed before save",
+  "quantity changed",
+  "new line in group",
+  "entry replaced",
+  "receipt missing",
+  "removal unconfirmed",
+]) {
+  test(`saving a grouped cart row: ${scenario}`, async (t) => {
+    const ctx = context(`save-grouped-cart-row-${scenario}`, false, guest);
+    const variantId = "gid://shopify/ProductVariant/123";
+    const regular = {
+      id: "regular",
+      quantity: 1,
+      merchandise: { id: variantId, product: { id: productId } },
+      attributes: [],
+      sellingPlanAllocation: null,
+    };
+    const restored = {
+      ...regular,
+      id: "restored",
+      quantity: 2,
+      attributes: [{ key: THEMIVO_CART_TRANSFER_ATTRIBUTE, value: "receipt" }],
+    };
+    const personalized = {
+      ...regular,
+      id: "personalized",
+      attributes: [{ key: "Engraving", value: "Name" }],
+    };
+    const cart = {
+      id: "cart",
+      lines: { nodes: [regular, restored, personalized] },
+    };
+    const updated = { ...cart, lines: { nodes: [personalized] } };
+    const changed = {
+      ...cart,
+      lines: {
+        nodes:
+          scenario === "new line in group"
+            ? [regular, restored, personalized, { ...regular, id: "new-line" }]
+            : [{ ...regular, quantity: 2 }, restored, personalized],
+      },
+    };
+    let liveCart = cart;
+    const saved: ThemivoItem[] = [];
+    let listReads = 0;
+    let writes = 0;
+    const removeLines = t.mock.fn(async () => {
+      if (
+        scenario === "removal unconfirmed" &&
+        removeLines.mock.callCount() === 0
+      ) {
+        throw new Error("Shopify connection interrupted");
+      }
+      liveCart = updated;
+      return { cart: updated };
+    });
+    Object.assign(ctx, {
+      cart: {
+        get: async () => {
+          if (scenario === "entry replaced" && listReads >= 2) {
+            saved[0] = { ...saved[0], addedAt: 54321, quantity: 7 };
+          }
+          return liveCart;
+        },
+        removeLines,
+      },
+    });
+    t.mock.method(
+      globalThis,
+      "fetch",
+      async (url: string, init: RequestInit) => {
+        if (url.endsWith("/rules")) {
+          return Response.json(rules);
+        }
+        if (url.endsWith("/lists") && init.method === "GET") {
+          listReads += 1;
+          if (scenario === "changed before save") {
+            liveCart = changed;
+          }
+          return Response.json({
+            lists: [
+              {
+                id: "l_cart",
+                kind: "saved_for_later",
+                role: "owner",
+                items: saved,
+              },
+            ],
+          });
+        }
+        assert.ok(url.endsWith("/items"));
+        const item = JSON.parse(String(init.body));
+        assert.equal(init.method, "POST");
+        writes += 1;
+        assert.deepEqual(item, {
+          listId: "l_cart",
+          productId: "632910392",
+          variantId: "123",
+          quantity: 3,
+        });
+        saved.push({ ...item, addedAt: 12345 });
+        if (
+          writes === 1 &&
+          (scenario === "quantity changed" ||
+            scenario === "new line in group" ||
+            scenario === "entry replaced" ||
+            scenario === "receipt missing")
+        ) {
+          liveCart = changed;
+        }
+        return Response.json({
+          changed: true,
+          ...(scenario !== "receipt missing" && { state: { items: saved } }),
+        });
+      },
+    );
+    const save = (cartQuantity?: string) =>
+      transferThemivoCartItem(
+        ctx,
+        "save",
+        form({
+          lineId: regular.id,
+          variantId,
+          ...(cartQuantity && { cartQuantity }),
+        }),
+      );
+    if (scenario === "stale quantity") {
+      assert.deepEqual(await save("2"), {
+        cart,
+        wishlistError: "wishlist.cartChangedDuringSave",
+      });
+      assert.equal(listReads, 0);
+      assert.equal(writes, 0);
+      assert.equal(removeLines.mock.callCount(), 0);
+      assert.deepEqual(await save("3"), { cart: updated });
+      return;
+    }
+    if (scenario === "changed before save") {
+      assert.deepEqual(await save("3"), {
+        cart: changed,
+        wishlistError: "wishlist.cartChangedDuringSave",
+      });
+      assert.equal(writes, 0);
+      assert.equal(saved.length, 0);
+      assert.equal(removeLines.mock.callCount(), 0);
+      return;
+    }
+    if (
+      scenario === "quantity changed" ||
+      scenario === "new line in group" ||
+      scenario === "entry replaced" ||
+      scenario === "receipt missing"
+    ) {
+      assert.deepEqual(await save("3"), {
+        cart: changed,
+        wishlistError: "wishlist.cartTransferIncomplete",
+      });
+      assert.equal(writes, 1);
+      assert.equal(removeLines.mock.callCount(), 0);
+      assert.equal(saved.length, 1);
+      assert.equal(saved[0].quantity, scenario === "entry replaced" ? 7 : 3);
+      assert.equal(
+        saved[0].addedAt,
+        scenario === "entry replaced" ? 54321 : 12345,
+      );
+      assert.ok(ctx.session.get("themivoPendingCartSave"));
+      if (scenario !== "quantity changed") {
+        return;
+      }
+      liveCart = cart;
+    }
+    if (scenario === "removal unconfirmed") {
+      await assert.rejects(save, { code: "cart_transfer_incomplete" });
+      assert.equal(saved.length, 1);
+    }
+    assert.deepEqual(await save(), { cart: updated });
+    assert.deepEqual(removeLines.mock.calls.at(-1)?.arguments, [
+      ["regular", "restored"],
+    ]);
+    assert.equal(saved.length, 1);
+    assert.equal(saved[0].quantity, 3);
+    assert.equal(writes, 1);
+    assert.equal(ctx.session.get("themivoPendingCartSave"), undefined);
+  });
+}
+
 test("save leaves unsupported cart lines in place without writing to Themivo", async (t) => {
   const ctx = context("unsupported-cart-save", false, guest);
   const line = {
@@ -1215,6 +1544,13 @@ async function restoreWorker(name: string) {
 for (const scenario of [
   "concurrent",
   "concurrent-partial",
+  "concurrent-partial-with-existing",
+  "concurrent-add-and-restore",
+  "single-unit-stock-limit",
+  "single-unit-out-of-stock",
+  "single-unit-rejected-with-cart",
+  "single-unit-unconfirmed-with-cart",
+  "tracked-multiple",
   "rejected",
   "rejected-null",
   "partial",
@@ -1235,15 +1571,19 @@ for (const scenario of [
       workers[1].transferThemivoCartItem,
     );
     const variantId = "gid://shopify/ProductVariant/123";
+    const singleUnit =
+      scenario === "concurrent-add-and-restore" ||
+      scenario.startsWith("single-unit-");
     const item = {
       productId: "632910392",
       variantId: "123",
-      quantity: 2,
+      quantity: singleUnit ? 1 : 2,
       addedAt: 123456,
     };
     let saved: typeof item | null = { ...item };
     const concurrent = scenario.startsWith("concurrent");
-    const partial = scenario === "partial" || scenario === "concurrent-partial";
+    const partial =
+      scenario === "partial" || scenario.startsWith("concurrent-partial");
     let claimed = false;
     let deletes = 0;
     let releaseCompensation!: () => void;
@@ -1264,13 +1604,44 @@ for (const scenario of [
     ]);
     let lines: {
       id: string;
+      merchandise: { id: string };
+      sellingPlanAllocation: { sellingPlan: { id: string } } | null;
       quantity: number;
       attributes: { key: string; value: string }[];
     }[] = [];
+    const hasExisting =
+      singleUnit ||
+      scenario === "tracked-multiple" ||
+      scenario === "concurrent-partial-with-existing";
+    if (hasExisting) {
+      lines.push({
+        id: "regular",
+        merchandise: { id: variantId },
+        sellingPlanAllocation: null,
+        quantity: 1,
+        attributes: [],
+      });
+      lines.push({
+        id: "personalized",
+        merchandise: { id: variantId },
+        sellingPlanAllocation: null,
+        quantity: 1,
+        attributes: [{ key: "engraving", value: "Sample" }],
+      });
+      lines.push({
+        id: "subscription",
+        merchandise: { id: variantId },
+        sellingPlanAllocation: { sellingPlan: { id: "plan" } },
+        quantity: 1,
+        attributes: [],
+      });
+    }
     if (scenario === "legacy") {
       lines = [
         {
           id: "line",
+          merchandise: { id: variantId },
+          sellingPlanAllocation: null,
           quantity: 2,
           attributes: [{ key: THEMIVO_CART_TRANSFER_ATTRIBUTE, value: marker }],
         },
@@ -1281,15 +1652,61 @@ for (const scenario of [
       async (
         items: {
           quantity: number;
-          attributes: { key: string; value: string }[];
+          attributes?: { key: string; value: string }[];
         }[],
       ) => {
         if (!concurrent) {
           assert.equal(claimed, true);
         }
         events.push("add");
+        if (
+          scenario === "single-unit-stock-limit" ||
+          scenario === "single-unit-out-of-stock"
+        ) {
+          assert.equal(items[0].attributes, undefined);
+          return {
+            cart: cart(),
+            warnings: [
+              {
+                code:
+                  scenario === "single-unit-out-of-stock"
+                    ? "MERCHANDISE_OUT_OF_STOCK"
+                    : "MERCHANDISE_NOT_ENOUGH_STOCK",
+                target: "regular",
+              },
+            ],
+          };
+        }
+        if (scenario === "single-unit-rejected-with-cart") {
+          assert.equal(items[0].attributes, undefined);
+          return {
+            cart: cart(),
+            userErrors: [
+              {
+                code: "INVALID_MERCHANDISE_LINE",
+                field: ["lines", "0", "merchandiseId"],
+                message: "The merchandise does not exist.",
+              },
+            ],
+          };
+        }
+        if (scenario === "single-unit-unconfirmed-with-cart") {
+          assert.equal(items[0].attributes, undefined);
+          lines[0].quantity += 1;
+          return {
+            cart: cart(),
+            userErrors: [{ message: "Unable to confirm cart update" }],
+          };
+        }
         if (scenario === "throws") {
-          lines.push({ ...items[0], id: "line", quantity: items[0].quantity });
+          lines.push({
+            ...items[0],
+            attributes: items[0].attributes ?? [],
+            id: "line",
+            merchandise: { id: variantId },
+            sellingPlanAllocation: null,
+            quantity: items[0].quantity,
+          });
           throw new Error("Connection lost after Shopify accepted the line");
         }
         if (scenario === "rejected-null") {
@@ -1301,23 +1718,50 @@ for (const scenario of [
         const accepted = partial ? 1 : items[0].quantity;
         const existing = lines.find(
           (line) =>
+            !line.sellingPlanAllocation &&
             JSON.stringify(line.attributes) ===
-            JSON.stringify(items[0].attributes),
+              JSON.stringify(items[0].attributes ?? []),
         );
+        // An independent Add to bag lands after the restore has read the cart.
+        if (scenario === "concurrent-add-and-restore") {
+          assert.ok(existing);
+          assert.equal(items[0].attributes, undefined);
+          existing.quantity += 1;
+        }
         if (existing) {
           existing.quantity += accepted;
         } else {
-          lines.push({ ...items[0], id: "line", quantity: accepted });
+          lines.push({
+            ...items[0],
+            attributes: items[0].attributes ?? [],
+            id: lines.some(({ id }) => id === "line") ? "line-retry" : "line",
+            merchandise: { id: variantId },
+            sellingPlanAllocation: null,
+            quantity: accepted,
+          });
         }
         return { cart: cart() };
       },
     );
     const updateLines = t.mock.fn(
-      async ([update]: { id: string; quantity: number }[]) => {
+      async (
+        updates: {
+          id: string;
+          quantity?: number;
+          attributes?: { key: string; value: string }[];
+        }[],
+      ) => {
         assert.equal(claimed, true);
-        const line = lines.find((entry) => entry.id === update.id);
-        assert.ok(line);
-        line.quantity = update.quantity;
+        for (const update of updates) {
+          const line = lines.find((entry) => entry.id === update.id);
+          assert.ok(line);
+          if (update.quantity === 0) {
+            lines = lines.filter(({ id }) => id !== line.id);
+            continue;
+          }
+          line.quantity = update.quantity ?? line.quantity;
+          line.attributes = update.attributes ?? line.attributes;
+        }
         return { cart: cart() };
       },
     );
@@ -1327,7 +1771,13 @@ for (const scenario of [
     ];
     for (const ctx of contexts) {
       Object.assign(ctx, {
-        cart: { get: async () => cart(), addLines, updateLines },
+        cart: {
+          get: async () => cart(),
+          addLines,
+          updateLines,
+          clearRestoreReceipt: (id: string) =>
+            updateLines([{ id, attributes: [] }]),
+        },
       });
     }
     t.mock.method(
@@ -1373,7 +1823,7 @@ for (const scenario of [
         if (init.method === "DELETE") {
           events.push("delete");
           deletes += 1;
-          if (scenario === "concurrent-partial" && deletes === 2) {
+          if (concurrent && partial && deletes === 2) {
             await compensated;
           }
           if (scenario === "delete-fails") {
@@ -1391,7 +1841,7 @@ for (const scenario of [
         }
         assert.equal(init.method, "POST");
         events.push("compensate");
-        assert.equal(body.quantity, partial ? 1 : 2);
+        assert.equal(body.quantity, partial || singleUnit ? 1 : 2);
         if (scenario === "compensation-fails") {
           return new Response(null, { status: 503 });
         }
@@ -1418,12 +1868,53 @@ for (const scenario of [
     const results = concurrent
       ? await Promise.all([restore(0), restore(1)])
       : [await restore(0)];
-    if (concurrent || scenario === "legacy") {
+    if (
+      scenario === "single-unit-stock-limit" ||
+      scenario === "single-unit-out-of-stock" ||
+      scenario === "single-unit-rejected-with-cart"
+    ) {
+      assert.equal(saved?.quantity, 1);
+      assert.equal(lines[0].quantity, 1);
+      assert.deepEqual(events, ["delete", "add", "compensate"]);
+      assert.equal(results[0].wishlistError, "wishlist.cartTransferIncomplete");
+    } else if (scenario === "single-unit-unconfirmed-with-cart") {
+      assert.equal(saved, null);
+      assert.equal(lines[0].quantity, 2);
+      assert.deepEqual(events, ["delete", "add"]);
+      assert.equal(results[0].wishlistError, "wishlist.cartTransferIncomplete");
+      await restore(0);
+      assert.equal(addLines.mock.callCount(), 1);
+    } else if (hasExisting) {
+      assert.equal(saved, null);
+      assert.equal(addLines.mock.callCount(), 1);
+      assert.equal(updateLines.mock.callCount(), partial ? 1 : 0);
+      assert.deepEqual(
+        lines.map(({ id, quantity }) => [id, quantity]),
+        singleUnit
+          ? [
+              ["regular", 3],
+              ["personalized", 1],
+              ["subscription", 1],
+            ]
+          : [
+              ["regular", 1],
+              ["personalized", 1],
+              ["subscription", 1],
+              ["line", 2],
+            ],
+      );
+      assert.equal(
+        results.filter((result) => result.wishlistError).length,
+        partial ? 1 : 0,
+      );
+      await restore(0);
+      assert.equal(addLines.mock.callCount(), 1);
+    } else if (concurrent || scenario === "legacy") {
       assert.equal(lines[0]?.quantity, 2);
       assert.equal(saved, null);
       assert.equal(addLines.mock.callCount(), scenario === "legacy" ? 0 : 1);
       if (scenario === "concurrent-partial") {
-        assert.equal(updateLines.mock.callCount(), 1);
+        assert.equal(updateLines.mock.callCount(), 2);
         assert.equal(
           results.filter((result) => result.wishlistError).length,
           1,
@@ -1433,6 +1924,13 @@ for (const scenario of [
       }
       await restore(0); // Retry after the saved entry is gone must not add again.
       assert.equal(lines[0]?.quantity, 2);
+      assert.deepEqual(lines[0].attributes, []);
+      if (scenario === "concurrent") {
+        // A later Wishlist Add to bag uses the ordinary, unattributed line.
+        await addLines([{ quantity: 1, attributes: [] }]);
+        assert.equal(lines.length, 1);
+        assert.equal(lines[0].quantity, 3);
+      }
     } else if (scenario === "claim-lost" || scenario === "malformed") {
       assert.equal(addLines.mock.callCount(), 0);
       assert.equal(

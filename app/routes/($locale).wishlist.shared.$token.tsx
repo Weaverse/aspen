@@ -1,9 +1,10 @@
-import { useTranslation } from "@weaverse/hydrogen/react-router";
 import { type LoaderFunctionArgs, useLoaderData } from "react-router";
 import Link from "~/components/link";
 import { ThemivoWishlistItems } from "~/components/wishlist/themivo-wishlist-items";
 import { ThemivoWishlistPageLayout } from "~/components/wishlist/themivo-wishlist-page-layout";
+import { wishlistControl } from "~/components/wishlist/themivo-wishlist-page-styles";
 import { usePrefixPathWithLocale } from "~/hooks/use-prefix-path-with-locale";
+import { useThemivoTranslation } from "~/hooks/use-themivo-translation";
 import { skipPageRevalidationForStorefrontActions } from "~/utils/revalidation";
 import { hydrateThemivoItems } from "~/utils/themivo-products.server";
 import {
@@ -42,19 +43,29 @@ export async function loader({ request, context, params }: LoaderFunctionArgs) {
 }
 
 export default function SharedWishlistPage() {
-  const { t } = useTranslation();
+  const t = useThemivoTranslation();
   const { name, items, nextCursor, error } = useLoaderData<typeof loader>();
   const path = usePrefixPathWithLocale("/wishlist");
   return (
     <ThemivoWishlistPageLayout title={name ?? t("wishlist.shared")}>
-      <Link to={path}>{t("wishlist.title")}</Link>
+      <Link
+        to={path}
+        variant="outline"
+        className={`${wishlistControl} self-start`}
+      >
+        {t("wishlist.title")}
+      </Link>
       {error ? (
         <p role="alert">{t(error)}</p>
       ) : (
-        <ThemivoWishlistItems items={items} rowStyle="page" />
+        <ThemivoWishlistItems items={items} />
       )}
       {nextCursor && (
-        <Link to={`?cursor=${encodeURIComponent(nextCursor)}`}>
+        <Link
+          to={`?cursor=${encodeURIComponent(nextCursor)}`}
+          variant="outline"
+          className={`${wishlistControl} self-center`}
+        >
           {t("wishlist.next")}
         </Link>
       )}

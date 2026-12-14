@@ -8,6 +8,7 @@ import {
   resetCartBaselineForTests,
   resolveBaselineCart,
 } from "../app/components/cart/cart-baseline.ts";
+import { getCartDisplayLines } from "../app/components/cart/cart-display-lines.ts";
 import {
   claimPendingLineUpdate,
   clearPendingLineUpdate,
@@ -29,6 +30,7 @@ import {
   pruneCompletedPendingAdds,
   useCartStore,
 } from "../app/components/cart/store.ts";
+import { THEMIVO_CART_TRANSFER_ATTRIBUTE } from "../app/types/wishlist.ts";
 
 const variantId = "gid://shopify/ProductVariant/1";
 
@@ -139,6 +141,75 @@ test("pending increases and additions both reserve stock regardless of mutation 
   );
 });
 
+test("cart groups restored units without counting personalization or subscriptions in the row", () => {
+  const cart = createCart(1, "2026-11-03T10:00:00.000Z");
+  const regular = {
+    ...cart.lines.nodes[0],
+    sellingPlanAllocation: null,
+    attributes: [],
+  };
+  const restored = {
+    ...regular,
+    id: "restored",
+    quantity: 2,
+    attributes: [{ key: THEMIVO_CART_TRANSFER_ATTRIBUTE, value: "receipt" }],
+    cost: {
+      ...regular.cost,
+      totalAmount: { amount: "45.00", currencyCode: "USD" as const },
+    },
+  };
+  const personalized = {
+    ...regular,
+    id: "personalized",
+    attributes: [{ key: "Engraving", value: "Name" }],
+  };
+  const subscription = {
+    ...regular,
+    id: "subscription",
+    sellingPlanAllocation: { sellingPlan: { id: "plan", name: "Plan" } },
+  };
+  const rows = getCartDisplayLines([
+    restored,
+    personalized,
+    regular,
+    subscription,
+  ]);
+  assert.deepEqual(
+    rows.map(({ line }) => [line.id, line.quantity]),
+    [
+      [regular.id, 3],
+      [personalized.id, 1],
+      [subscription.id, 1],
+    ],
+  );
+  assert.deepEqual(
+    rows[0].members?.map(({ id }) => id),
+    [restored.id, regular.id],
+  );
+  assert.equal(
+    Number(rows[0].line.cost.totalAmount.amount),
+    Number(regular.cost.totalAmount.amount) + 45,
+  );
+
+  useCartStore
+    .getState()
+    .stageLineRemoval(regular.id, [regular.id, restored.id]);
+  const staged = useCartStore.getState();
+  assert.deepEqual([...staged.pendingLineRemovals], [regular.id, restored.id]);
+  assert.deepEqual(staged.lineRemovalGroups.get(regular.id), [
+    regular.id,
+    restored.id,
+  ]);
+  const failure = { userErrors: [{ message: "Unable to remove the lines" }] };
+  staged.settleLineRemoval(regular.id, failure);
+  assert.equal(useCartStore.getState().pendingLineRemovals.size, 0);
+  assert.equal(useCartStore.getState().lineRemovalGroups.size, 0);
+  assert.equal(
+    useCartStore.getState().lineRemovalErrors.get(regular.id),
+    failure,
+  );
+});
+
 test("cart increases retain stock reserved by other subscription removals and decreases", () => {
   const cart = createCart(1, "2026-11-03T10:00:00.000Z");
   const first = cart.lines.nodes[0];
@@ -233,6 +304,32 @@ test("Add to Cart respects quantity rules and Shopify-confirmed limits independe
   useCartStore.setState({
     lineQuantityLimits: new Map([[cart.lines.nodes[0].id, cart]]),
   });
+  assert.equal(
+    canAddCartLines(useCartStore.getState(), [createInput()]),
+    false,
+  );
+});
+
+test("variant maximum counts both ordinary and restored lines, while allowing decreases", () => {
+  const cart = createCart(2, "2026-11-03T10:00:00.000Z");
+  const ordinary = cart.lines.nodes[0];
+  ordinary.merchandise.quantityRule = { minimum: 1, maximum: 3, increment: 1 };
+  cart.lines.nodes.push({
+    ...ordinary,
+    id: "restored",
+    quantity: 1,
+    attributes: [{ key: THEMIVO_CART_TRANSFER_ATTRIBUTE, value: "receipt" }],
+  });
+  useCartStore.setState({
+    serverCart: cart,
+    inventoryPolicies: new Map([[variantId, "CONTINUE"]]),
+  });
+  const state = useCartStore.getState();
+  assert.equal(canAdjustLineQuantity(state, ordinary.id, 1), false);
+  assert.equal(canAdjustLineQuantity(state, ordinary.id, -1), true);
+  assert.equal(canAddCartLines(state, [createInput()]), false);
+  state.adjustLineQuantity(ordinary.id, -1);
+  assert.equal(useCartStore.getState().pendingLineUpdates.get(ordinary.id), 1);
   assert.equal(
     canAddCartLines(useCartStore.getState(), [createInput()]),
     false,
