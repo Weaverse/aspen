@@ -76,7 +76,7 @@ function getQuantitySnapshot(state: CartStore) {
   );
 }
 
-function getReservedCart(state: CartStore) {
+function getCartReservation(state: CartStore) {
   const { cart: baseline } = resolveBaselineCart(state.serverCart);
   // Reserve decreases/removals until Shopify confirms them. Apply absolute
   // quantity intentions before additions so neither reservation is lost.
@@ -97,17 +97,38 @@ function getReservedCart(state: CartStore) {
     },
   };
   const staged = getActiveStagedLines(state.pendingAdds, 0);
-  return reserved
-    ? (applyOptimisticMutations(reserved, [], staged, new Map()) ?? reserved)
-    : buildOptimisticAddCart(staged);
+  return {
+    cart: reserved
+      ? (applyOptimisticMutations(reserved, [], staged, new Map()) ?? reserved)
+      : buildOptimisticAddCart(staged),
+    // Adds with only an ID and quantity have no optimistic display line.
+    unrenderedAdds: staged.filter((line) => !line.selectedVariant?.id),
+  };
 }
 
-/** Inventory is shared across all selling plans and attributes of a variant. */
-export function canAddCartLines(
+type CartCapacityLine = Omit<OptimisticCartLineInput, "selectedVariant"> & {
+  wishlistAction?: "add" | "restore";
+  selectedVariant?: Pick<
+    CartLine["merchandise"],
+    "quantityRule" | "quantityAvailable" | "currentlyNotInStock"
+  > | null;
+};
+
+export function canAddCartLines(state: CartStore, lines: CartCapacityLine[]) {
+  return lines.every(createCartCapacityCheck(state));
+}
+
+/** Reserve quantities in list order, skipping rows that cannot fit in full. */
+export function getAddableCartLines<T extends CartCapacityLine>(
   state: CartStore,
-  lines: OptimisticCartLineInput[],
+  lines: T[],
 ) {
-  const cart = getReservedCart(state);
+  return lines.filter(createCartCapacityCheck(state));
+}
+
+// Inventory is shared across all selling plans and attributes of a variant.
+function createCartCapacityCheck(state: CartStore) {
+  const { cart, unrenderedAdds } = getCartReservation(state);
   const quantities = new Map<string, number>();
   const lineQuantities = new Map<string, number>();
   for (const line of cart?.lines.nodes ?? []) {
@@ -117,14 +138,24 @@ export function canAddCartLines(
     );
     lineQuantities.set(cartLineIdentity(line), line.quantity);
   }
-  for (const line of lines) {
+  const pendingVariants = new Set<string>();
+  for (const line of unrenderedAdds) {
+    const id = line.merchandiseId;
+    const identity = cartLineIdentity(line);
+    const quantity = line.quantity ?? 1;
+    quantities.set(id, (quantities.get(id) ?? 0) + quantity);
+    lineQuantities.set(
+      identity,
+      (lineQuantities.get(identity) ?? 0) + quantity,
+    );
+    pendingVariants.add(id);
+  }
+  return (line: CartCapacityLine) => {
     const id = line.merchandiseId;
     const existing = cart?.lines.nodes.find(
       (node) => node.merchandise.id === id,
     );
-    const variant =
-      existing?.merchandise ??
-      (line.selectedVariant as Partial<CartLine["merchandise"]> | undefined);
+    const variant = existing?.merchandise ?? line.selectedVariant;
     const total = (quantities.get(id) ?? 0) + (line.quantity ?? 1);
     const maximum = variant?.quantityRule?.maximum;
     if (maximum != null && total > maximum) {
@@ -136,9 +167,22 @@ export function canAddCartLines(
     const matchingLine = cart?.lines.nodes.find(
       (node) => cartLineIdentity(node) === identity,
     );
-    const lineTotal =
-      (lineQuantities.get(identity) ?? 0) + (line.quantity ?? 1);
-    if (matchingLine && cart) {
+    const requested = line.quantity ?? 1;
+    const lineTotal = (lineQuantities.get(identity) ?? 0) + requested;
+    // A saved restore uses a separately tracked cart line unless a single
+    // unit can join an existing one-time line.
+    const separateRestore =
+      line.wishlistAction === "restore" && (requested !== 1 || !matchingLine);
+    const ruleQuantity = separateRestore ? requested : lineTotal;
+    const rule = variant?.quantityRule;
+    if (
+      line.wishlistAction &&
+      rule &&
+      (ruleQuantity < rule.minimum || ruleQuantity % rule.increment !== 0)
+    ) {
+      return false;
+    }
+    if (!separateRestore && matchingLine && cart) {
       const confirmedMaximum = getConfirmedLineMaximum(
         state,
         matchingLine,
@@ -149,7 +193,7 @@ export function canAddCartLines(
       }
     }
     if (
-      (existing || policy === "DENY") &&
+      (existing || pendingVariants.has(id) || policy === "DENY") &&
       typeof stock === "number" &&
       stock >= 0 &&
       !variant?.currentlyNotInStock &&
@@ -160,9 +204,11 @@ export function canAddCartLines(
       return false;
     }
     quantities.set(id, total);
-    lineQuantities.set(identity, lineTotal);
-  }
-  return true;
+    if (!separateRestore) {
+      lineQuantities.set(identity, lineTotal);
+    }
+    return true;
+  };
 }
 
 function getConfirmedLineMaximum(
@@ -232,17 +278,22 @@ function canStageLineQuantity(
   // Wait for policy at the stock boundary. A failed lookup (null) retains
   // Shopify validation rather than accidentally disabling backorders.
   const policy = state.inventoryPolicies.get(line.merchandise.id);
-  const reserved = getReservedCart(state);
+  const { cart: reserved, unrenderedAdds } = getCartReservation(state);
   const { cart: authoritative } = resolveBaselineCart(state.serverCart);
   const authoritativeQuantity =
     authoritative?.lines.nodes.find((node) => node.id === lineId)?.quantity ??
     0;
-  const reservedQuantity =
+  const reservedQuantity = unrenderedAdds.reduce(
+    (sum, add) =>
+      add.merchandiseId === line.merchandise.id
+        ? sum + (add.quantity ?? 1)
+        : sum,
     reserved?.lines.nodes.reduce(
       (sum, node) =>
         node.merchandise.id === line.merchandise.id ? sum + node.quantity : sum,
       0,
-    ) ?? 0;
+    ) ?? 0,
+  );
   const additionalQuantity = Math.max(
     0,
     quantity -
@@ -353,8 +404,7 @@ export const useCartStore = create<CartStore>()((set) => ({
       isOpen: open === undefined ? !state.isOpen : open,
     })),
   stagePendingAdd: (lines) => {
-    const usableLines = lines.filter((line) => line.selectedVariant);
-    if (usableLines.length === 0) {
+    if (lines.length === 0) {
       return null;
     }
     pendingAddSequence += 1;
@@ -363,7 +413,7 @@ export const useCartStore = create<CartStore>()((set) => ({
     set((state) => {
       const pendingAdds = new Map(state.pendingAdds);
       pendingAdds.set(token, {
-        lines: usableLines,
+        lines,
         stagedFromUpdatedAt: cart?.updatedAt ?? "",
       });
       return { pendingAdds };

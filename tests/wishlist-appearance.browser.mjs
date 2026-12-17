@@ -25,11 +25,13 @@ const bundle = await build({
     import {SaveCartLineForLater} from './app/components/cart/cart-saved-for-later';
     import {localizeWishlist} from './app/locales/wishlist';
     const root=createRoot(document.getElementById('root'));
-    window.setCartAtLimit=(atLimit)=>useCartStore.setState({
-      serverCart:atLimit ? {id:"cart",lines:{nodes:[{
-        id:"line",quantity:1,merchandise:{id:"variant0",quantityAvailable:1}
-      }]}} : null,
+    window.setCartAtLimit=(atLimit, ids=["variant0"])=>useCartStore.setState({
+      serverCart:atLimit ? {id:"cart",lines:{nodes:ids.map(id=>({
+        id:id==="variant0"?"line":id,quantity:1,merchandise:{id,quantityAvailable:1}
+      }))}} : null,
     });
+    window.stageWishlistAdd=(merchandiseId)=>useCartStore.getState().stagePendingAdd([{merchandiseId,quantity:1}]);
+    window.clearWishlistAdd=(token)=>useCartStore.getState().clearPendingAdd(token);
     function ProductWishlistFixture(){
       const {wishlistBelowCart,useAspenAppearance}=useProductWishlist();
       return <div className="flex flex-col" style={{width:256}}>
@@ -48,13 +50,13 @@ const bundle = await build({
       }};
       root.render(<ProductWishlistFixture/>);
     };
-    window.renderWishlist=(appearance,{empty=false,signedIn=true,viewingSaved=false,selectedLocale,items,shared=false,custom=false,suggestions=[],wishlistAppearance}={})=>{
+    window.renderWishlist=(appearance,{name="My Wishlist",empty=false,signedIn=true,viewingSaved=false,selectedLocale,items,shared=false,custom=false,suggestions=[],wishlistAppearance,extraLists=[]}={})=>{
       if (wishlistAppearance) window.settings={pcardWishlistAppearance:wishlistAppearance};
       window.data={themivoAppearance:{translations:{},...appearance},selectedLocale};
-      const list={id:"main",name:"My Wishlist",isDefault:!custom,role:"owner",shared};
+      const list={id:"main",name,isDefault:!custom,role:"owner",shared};
       window.markWishlistShared=()=>window.renderWishlist(appearance,{empty,signedIn,viewingSaved,selectedLocale,items,shared:true,suggestions,wishlistAppearance});
       root.render(<ThemivoWishlistPage wishlist={{
-        lists:[list], selected:viewingSaved?undefined:list, signedIn, listCounts:{main:empty?0:1},
+        lists:[list,...extraLists], selected:viewingSaved?undefined:list, signedIn, listCounts:{main:empty?0:1},
         items:items??(empty?[]:[{productId:"product",variantId:"variant",merchandiseId:"variant",quantity:1,title:"Chair",handle:"chair",swatches:[]}]),
         suggestions, savedCount:viewingSaved?(items?.length??0):0, viewingSaved,
       }}/>);
@@ -72,14 +74,14 @@ const bundle = await build({
       window.data={themivoAppearance:{saveForLater:enabled,translations:{"sfl.button":"Set aside"}}};
       root.render(<SaveCartLineForLater line={{id:"cart-line",quantity:1,attributes:[],merchandise:{product:{id:"product"}}}}/>);
     };
-    window.renderOverlay=(mode,{empty=false,nextCursor,saved=false,name="My Wishlist",shared=false,appearance,withCart=false,custom=false,language,merchantOverrides}={})=>{
+    window.renderOverlay=(mode,{empty=false,nextCursor,saved=false,name="My Wishlist",shared=false,appearance,withCart=false,custom=false,language,merchantOverrides,extraLists=[]}={})=>{
       window.data={
         themivoAppearance:{translations:{},allowLayoutSwitch:true,saveForLater:true,...appearance},
         weaverseTheme:{ staticContent:localizeWishlist(undefined,language), merchantOverrides },
       };
       const list={id:"main",name,isDefault:!custom,role:"owner",shared};
       window.overlayWishlist={
-        lists:[list],selected:list,signedIn:true,listCounts:{main:empty?0:18},savedCount:0,nextCursor,
+        lists:[list,...extraLists],selected:list,signedIn:true,listCounts:{main:empty?0:18},savedCount:0,nextCursor,
         items:Array.from({length:empty?0:18},(_,i)=>({
           productId:"product"+i,variantId:"variant"+i,title:"Chair "+(i+1),
           merchandiseId:"variant"+i,quantity:1,handle:"chair-"+(i+1),swatches:[]
@@ -94,10 +96,10 @@ const bundle = await build({
         </ThemivoWishlistDialog>
       </>);
     };
-    window.renderCard=({appearance='aspen',saved=false,showOnMobile=false,showOnTablet=false}={})=>{
-      window.settings={pcardWishlistAppearance:appearance};window.saved=saved;
-      window.data={themivoAppearance:{customIcon:'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg"/>',cardPosition:'top-right'}};
-      root.render(<ProductCardWishlistButton productId="gid://shopify/Product/123" productTitle="Chair" showOnMobile={showOnMobile} showOnTablet={showOnTablet}/>);
+    window.renderCard=({appearance='aspen',saved=false,enabled=true,cardEnabled=true}={})=>{
+      window.settings={pcardWishlistAppearance:appearance,pcardEnableWishlist:enabled};window.saved=saved;
+      window.data={themivoAppearance:{cardEnabled,customIcon:'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg"/>',cardPosition:'top-right'}};
+      root.render(<ProductCardWishlistButton productId="gid://shopify/Product/123" productTitle="Chair"/>);
     };`,
   },
   bundle: true,
@@ -124,6 +126,7 @@ const bundle = await build({
               "wishlist.selectLoadedItems": en.wishlist.selectLoadedItems,
               "wishlist.logIn": en.wishlist.logIn,
               "product.soldOut": en.product.soldOut,
+              "product.unavailable": en.product.unavailable,
               "wishlist.share": en.wishlist.share,
               "wishlist.shareTitle": en.wishlist.shareTitle,
               "wishlist.createShareLink": en.wishlist.createShareLink,
@@ -184,6 +187,14 @@ const bundle = await build({
                 },50);
               },[]);
               const load=useCallback((to)=>{
+                if(window.holdWishlistLoad){
+                  setState("loading");
+                  window.resolveWishlistLoad=()=>{
+                    setData(window.overlayWishlist);
+                    setState("idle");
+                  };
+                  return;
+                }
                 const wishlist=window.overlayWishlist;
                 if(to.includes("cursor=") && window.overlayNextPage) {
                   setData(window.overlayNextPage);
@@ -219,7 +230,7 @@ const bundle = await build({
             "export const ProductCard=({product,aspenWishlistAppearance,flushHorizontalPadding})=><article data-aspen-wishlist={aspenWishlistAppearance} data-flush-horizontal-padding={flushHorizontalPadding}>{product.title}</article>;",
           "~/components/cart/cart": "export const Cart=()=>null;",
           "~/components/product/variant-prices":
-            "export const VariantPrices=()=>null;",
+            "export const VariantPrices=({variant,className,compareAtPriceClassName})=><div className={className}><span>{variant.price.amount}</span>{variant.compareAtPrice && <span className={compareAtPriceClassName}>{variant.compareAtPrice.amount}</span>}</div>;",
           "~/hooks/use-prefix-path-with-locale":
             "export const usePrefixPathWithLocale=(path)=>path;",
         };
@@ -424,7 +435,7 @@ test("Wishlist sign-in sends shoppers to Shopify and preserves the market and ac
   }
 });
 
-test("Wishlist cards show the bag icon and disabled styling when sold out", async () => {
+test("Wishlist unavailable cards show the bag icon, muted details and disabled styling", async () => {
   const browser = await chromium.launch();
   try {
     const page = await browser.newPage({
@@ -452,7 +463,10 @@ test("Wishlist cards show the bag icon and disabled styling when sold out", asyn
         },
       ),
     );
-    const soldOut = page.getByRole("button", { name: "Sold out", exact: true });
+    const soldOut = page.getByRole("button", {
+      name: "Unavailable",
+      exact: true,
+    });
     await expect(soldOut).toBeDisabled();
     await expect(soldOut).toHaveCSS("color", "rgb(151, 151, 151)");
     await expect(soldOut).toHaveCSS("opacity", "1");
@@ -465,7 +479,7 @@ test("Wishlist cards show the bag icon and disabled styling when sold out", asyn
   }
 });
 
-test("Aspen card visibility is opt-in below desktop; Themivo cards and custom saved states remain usable", async () => {
+test("Product card Wishlist stays visible on every device and respects merchant settings", async () => {
   const browser = await chromium.launch();
   try {
     const page = await browser.newPage();
@@ -480,11 +494,15 @@ test("Aspen card visibility is opt-in below desktop; Themivo cards and custom sa
         name: "wishlist.add",
         includeHidden: true,
       });
-      await expect(button).toBeVisible({ visible: width >= 1033 });
-      await page.evaluate(() => window.renderCard({ showOnTablet: true }));
-      await expect(button).toBeVisible({ visible: width >= 768 });
-      await page.evaluate(() => window.renderCard({ showOnMobile: true }));
       await expect(button).toBeVisible();
+      await button.click();
+      expect(await page.evaluate(() => window.toggled)).toBe(true);
+      await page.evaluate(() => window.renderCard({ enabled: false }));
+      await expect(button).toHaveCount(0);
+      await page.evaluate(() =>
+        window.renderCard({ appearance: "themivo", cardEnabled: false }),
+      );
+      await expect(button).toHaveCount(0);
       await page.evaluate(() => window.renderCard({ appearance: "themivo" }));
       await expect(button).toBeVisible();
       await expect(button.locator("img")).toHaveCSS("opacity", "0.4");
@@ -858,7 +876,7 @@ test("Wishlist, Saved for later and Shared Wishlist keep the same page padding w
   const browser = await chromium.launch();
   try {
     for (const { width, sidePadding } of [
-      { width: 430, sidePadding: 20 },
+      { width: 430, sidePadding: 16 },
       { width: 834, sidePadding: 32 },
       { width: 1728, sidePadding: 40 },
     ]) {
@@ -1346,7 +1364,7 @@ test("Wishlist overlay uses the active language, Themivo pagination and merchant
         await page.setViewportSize({ width, height: 900 });
         await expect(label).toHaveCSS("text-overflow", "ellipsis");
         await expect(label).toHaveCSS("white-space", "nowrap");
-        await expect(addAll).toHaveCSS("height", "60px");
+        await expect(addAll).toHaveCSS("height", "54px");
         await expect(addAll.locator("svg")).toBeVisible();
         const [linkBox, buttonBox] = await Promise.all([
           visit.boundingBox(),
@@ -1418,7 +1436,7 @@ test("Wishlist Popup and Drawer footers match the design and restore eligible sa
         await expect(visit).toHaveCSS("justify-content", "flex-start");
         await expect(footer).toHaveCSS("padding", "16px");
         await expect(footer).toHaveCSS("border-top-width", "0px");
-        await expect(addAll).toHaveCSS("height", "60px");
+        await expect(addAll).toHaveCSS("height", "54px");
         await expect(addAll).toHaveCSS("line-height", "22.4px");
         await expect(addAll).toHaveCSS(
           "background-color",
@@ -1449,7 +1467,7 @@ test("Wishlist Popup and Drawer footers match the design and restore eligible sa
           popupBox && footerBox && visitBox && labelBox && wishlistButton,
         );
         expect(wishlistButton.width).toBeCloseTo(195);
-        expect(footerBox.height).toBeCloseTo(92);
+        expect(footerBox.height).toBeCloseTo(86);
         if (mode === "drawer" && width === 390) {
           expect(footerBox.width).toBeCloseTo(350);
           expect(footerBox.x - popupBox.x).toBeCloseTo(4);
@@ -1468,6 +1486,7 @@ test("Wishlist Popup and Drawer footers match the design and restore eligible sa
         expect(wishlistButton.x - visitBox.x - visitBox.width).toBeCloseTo(12);
         expect(visitBox.y + visitBox.height / 2).toBeCloseTo(
           wishlistButton.y + wishlistButton.height / 2,
+          0,
         );
         await popup
           .getByRole("link", { name: /wishlist.savedForLater/ })
@@ -1581,12 +1600,20 @@ test("Saved for later restores the selected items in Page, Popup and Drawer at e
         ).toHaveCount(2);
         await expect(restore).toBeEnabled();
         await page.evaluate(() => window.setCartAtLimit(true));
-        await expect(restore).toBeDisabled();
-        assert.equal(
-          await page.evaluate(() => window.savedTransfer),
-          undefined,
-        );
-        await page.evaluate(() => window.setCartAtLimit(false));
+        const blocked = dialog
+          .getByRole("button", { name: "wishlist.selectItem", exact: true })
+          .first();
+        await expect(blocked).toBeEnabled();
+        await expect(blocked).toHaveAttribute("aria-pressed", "true");
+        await dialog
+          .getByRole("button", { name: "wishlist.selectAll", exact: true })
+          .click();
+        await expect(
+          dialog.getByRole("button", {
+            name: "wishlist.selectItem",
+            pressed: true,
+          }),
+        ).toHaveCount(2);
         await expect(restore).toBeEnabled();
         await restore.click();
         assert.deepEqual(await page.evaluate(() => window.savedTransfer), {
@@ -1594,8 +1621,6 @@ test("Saved for later restores the selected items in Page, Popup and Drawer at e
           method: "post",
           fields: [
             ["intent", "restore"],
-            ["productId", "product0"],
-            ["variantId", "variant0"],
             ["productId", "product1"],
             ["variantId", "variant1"],
           ],
@@ -1699,6 +1724,168 @@ test("The Wishlist item Move to submenu accepts pointer and touch selection", as
   }
 });
 
+test("Wishlist Page keeps the count and ordered actions below the title on mobile and tablet", async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    await page.setContent(`<style>${css}</style><div id="root"></div>`);
+    await page.addScriptTag({ content: bundle.outputFiles[0].text });
+    await page.evaluate(() =>
+      window.renderWishlist({ allowLayoutSwitch: true }, { custom: true }),
+    );
+    const summary = page
+      .getByRole("heading", { name: "My Wishlist", exact: true })
+      .locator("../..");
+    for (const width of [430, 834]) {
+      await page.setViewportSize({ width, height: 900 });
+      for (const layout of ["grid", "list"]) {
+        await page
+          .getByRole("button", { name: `wishlist.${layout}`, exact: true })
+          .click();
+        const metrics = await summary.evaluate((el) => {
+          const title = el.querySelector("h2").getBoundingClientRect();
+          const count = el.querySelector("span");
+          const box = count.getBoundingClientRect();
+          return {
+            gap: box.top - title.bottom,
+            transform: getComputedStyle(count).textTransform,
+            end: box.right,
+            center: box.top + box.height / 2,
+            icons: [...el.querySelectorAll("button")].map((button) => ({
+              name: button.getAttribute("aria-label"),
+              ...button.querySelector("svg").getBoundingClientRect().toJSON(),
+            })),
+          };
+        });
+        expect(metrics.gap).toBeCloseTo(2);
+        expect(metrics.transform).toBe("uppercase");
+        expect(metrics.icons.map((icon) => icon.name)).toEqual([
+          "Create share link",
+          "wishlist.rename",
+          "wishlist.delete",
+        ]);
+        let edge = metrics.end;
+        for (const [index, icon] of metrics.icons.entries()) {
+          expect(icon.width).toBe(16);
+          expect(icon.left - edge).toBeCloseTo(index === 0 ? 16 : 8);
+          expect(icon.top + icon.height / 2).toBeCloseTo(metrics.center, 1);
+          edge = icon.right;
+        }
+      }
+    }
+  } finally {
+    await browser.close();
+  }
+});
+
+test("Wishlist Page switches between responsive Grid and horizontal List cards", async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    await page.setContent(`<style>${css}</style><div id="root"></div>`);
+    await page.addScriptTag({ content: bundle.outputFiles[0].text });
+    await page.evaluate(() =>
+      window.renderWishlist({ allowLayoutSwitch: true, saveForLater: true }),
+    );
+    const card = page.getByRole("listitem").first();
+    const columns = () =>
+      card.evaluate(
+        (el) =>
+          getComputedStyle(el.parentElement).gridTemplateColumns.split(" ")
+            .length,
+      );
+    for (const width of [430, 767, 768, 834, 1032, 1033]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page
+        .getByRole("button", { name: "wishlist.grid", exact: true })
+        .click();
+      expect(await columns()).toBe(width < 768 ? 2 : width < 1033 ? 3 : 4);
+      await page
+        .getByRole("button", { name: "wishlist.list", exact: true })
+        .click();
+      expect(await columns()).toBe(width < 1033 ? 1 : 2);
+      const [image, info, actions] = await card
+        .locator(":scope > div")
+        .evaluateAll((nodes) =>
+          nodes.map((n) => n.getBoundingClientRect().toJSON()),
+        );
+      expect(image.width).toBe(width < 768 ? 142 : 168);
+      expect(info.left - image.right).toBeCloseTo(24);
+      if (width < 768) {
+        expect(actions.top - image.bottom).toBeCloseTo(16);
+        expect(actions.left).toBe(image.left);
+      } else {
+        expect(actions.left - info.right).toBeCloseTo(24);
+        if (width < 1033) {
+          expect(actions.width).toBe(200);
+        }
+      }
+      await expect(
+        card.getByRole("button", { name: "Move", exact: true }),
+      ).toBeVisible();
+    }
+  } finally {
+    await browser.close();
+  }
+});
+
+test("Wishlist Page purchase and Move labels fit at narrow widths", async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    await page.setContent(
+      `<style>${css}:root{--body-base-size:14px}</style><div id="root"></div>`,
+    );
+    await page.addScriptTag({ content: bundle.outputFiles[0].text });
+    const font = await readFile(
+      `${root}node_modules/@fontsource-variable/dm-sans/files/dm-sans-latin-wght-normal.woff2`,
+    );
+    await page.evaluate(async (base64) => {
+      document.fonts.add(
+        await new FontFace(
+          "DM Sans Variable",
+          `url(data:font/woff2;base64,${base64})`,
+          { weight: "100 900" },
+        ).load(),
+      );
+      window.renderWishlist({ allowLayoutSwitch: true, saveForLater: true });
+    }, font.toString("base64"));
+    const row = page.getByRole("listitem").first();
+    for (const [layout, widths, names] of [
+      ["grid", [320, 360, 390, 414, 430], ["Add to bag"]],
+      ["list", [1033, 1080, 1152, 1440], ["Add to bag", "Move"]],
+    ]) {
+      await page
+        .getByRole("button", { name: `wishlist.${layout}`, exact: true })
+        .click();
+      for (const width of widths) {
+        await page.setViewportSize({ width, height: 900 });
+        for (const name of names) {
+          const button = row.getByRole("button", { name, exact: true });
+          await expect(button).toHaveCSS("height", "54px");
+          const fits = await button
+            .locator("span")
+            .first()
+            .evaluate(
+              (label) =>
+                label.scrollWidth <= label.clientWidth &&
+                label.clientHeight <= 28,
+            );
+          assert.ok(fits, `${name} should fit in ${layout} at ${width}px`);
+        }
+        if (layout === "list") {
+          await expect(row.locator(":scope > div").first()).toHaveCSS(
+            "width",
+            "168px",
+          );
+        }
+      }
+    }
+  } finally {
+    await browser.close();
+  }
+});
+
 test("Wishlist Page list rows size the Move control beside the options button", async () => {
   const browser = await chromium.launch();
   try {
@@ -1719,7 +1906,19 @@ test("Wishlist Page list rows size the Move control beside the options button", 
     const move = row.getByRole("button", { name: "Move", exact: true });
     const options = row.getByRole("button", { name: "wishlist.listOptions" });
     const bag = row.getByRole("button", { name: "Add to bag", exact: true });
-    await expect(move).toHaveCSS("height", "52px");
+    const imageFrame = row.locator(":scope > div").first();
+    await expect(imageFrame).toHaveCSS("width", "168px");
+    await expect(imageFrame).toHaveCSS("height", "168px");
+    const title = row
+      .locator(":scope > div")
+      .nth(1)
+      .getByRole("link", { name: "Chair", exact: true });
+    await expect(title).toHaveCSS("font-size", "14px");
+    await expect(title).toHaveCSS("line-height", "22.4px");
+    await expect(bag).toHaveText("Add to bag");
+    await expect(bag.locator("svg")).toHaveCSS("width", "14px");
+    await expect(bag).toHaveCSS("gap", "8px");
+    await expect(move).toHaveCSS("height", "54px");
     await expect(move).toHaveCSS("font-family", /DM Sans/);
     await expect(move).toHaveCSS("font-size", "14px");
     await expect(move).toHaveCSS("font-weight", "600");
@@ -1741,6 +1940,25 @@ test("Wishlist Page list rows size the Move control beside the options button", 
     expect(optionsBox.y).toBeCloseTo(moveBox.y);
     expect(optionsBox.x - moveBox.x - moveBox.width).toBeCloseTo(10);
     expect(moveBox.width + optionsBox.width + 10).toBeCloseTo(bagBox.width);
+    for (const [width, moveWidth] of [
+      [320, 84],
+      [359, 84],
+      [360, 104],
+      [430, 104],
+    ]) {
+      await page.setViewportSize({ width, height: 900 });
+      await expect(move).toHaveCSS("width", `${moveWidth}px`);
+      await expect(options).toHaveCSS("width", "54px");
+      const buttons = await Promise.all(
+        [bag, move, options].map((button) => button.boundingBox()),
+      );
+      for (const button of buttons) {
+        assert.ok(button);
+        expect(button.height).toBe(54);
+        expect(button.y).toBeCloseTo(buttons[0].y);
+      }
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
     await move.click();
     await page
       .getByRole("menuitem", { name: /wishlist.savedForLater/ })
@@ -1822,7 +2040,7 @@ test("Mobile Wishlist Popup keeps Add to bag on one line in list view", async ()
     const move = row.getByRole("button", { name: "Move", exact: true });
     const options = row.getByRole("button", { name: "wishlist.listOptions" });
     await expect(bag).toHaveCSS("width", "138px");
-    await expect(bag).toHaveCSS("height", "52px");
+    await expect(bag).toHaveCSS("height", "54px");
     await expect(label).toHaveCSS("white-space", "nowrap");
     expect(
       await label.evaluate((node) => node.scrollWidth <= node.clientWidth),
@@ -1903,8 +2121,8 @@ test("Wishlist Drawer keeps Add to bag and the options button the same height on
           "column-gap",
           layout === "grid" ? "4px" : "8px",
         );
-        await expect(bag).toHaveCSS("height", "52px");
-        await expect(options).toHaveCSS("height", "52px");
+        await expect(bag).toHaveCSS("height", "54px");
+        await expect(options).toHaveCSS("height", "54px");
         await expect(label).toHaveCSS("color", "rgb(52, 50, 49)");
         await expect(bag.locator("svg")).toHaveCSS("color", "rgb(52, 50, 49)");
         await expect(label).toHaveCSS("white-space", "nowrap");
@@ -2040,16 +2258,19 @@ test("Mobile overlay grids center the bag icon and preserve the translated purch
         .first();
       const label = bag.getByText("Añadir al carrito");
       await expect(label).toHaveCSS("text-overflow", "ellipsis");
-      await expect(label).toHaveCSS("white-space", "nowrap");
+      await expect(label).toHaveCSS(
+        "white-space",
+        mode === "page" ? "normal" : "nowrap",
+      );
       await expect(label).toHaveAttribute("title", "Añadir al carrito");
       const icon = bag.locator("svg");
       await expect(icon).toBeVisible();
-      await expect(bag).toHaveCSS("height", "52px");
-      await expect(actions).toHaveCSS("height", "52px");
+      await expect(bag).toHaveCSS("height", "54px");
+      await expect(actions).toHaveCSS("height", "54px");
       if (mode === "page") {
         await expect
           .poll(() =>
-            label.evaluate((node) => node.scrollWidth > node.clientWidth),
+            label.evaluate((node) => node.scrollWidth <= node.clientWidth),
           )
           .toBe(true);
         await page.setViewportSize({ width: 1440, height: 900 });
@@ -2121,8 +2342,8 @@ test("Mobile Wishlist Popup spaces its selection row from the summary and bulk a
       .first()
       .boundingBox();
     assert.ok(summary && cancel && selectAll && bulkAdd);
-    expect(cancel.height).toBe(52);
-    expect(selectAll.height).toBe(52);
+    expect(cancel.height).toBe(54);
+    expect(selectAll.height).toBe(54);
     expect(selectAll.y).toBe(cancel.y);
     expect(cancel.y - summary.y - summary.height).toBeCloseTo(16);
     expect(bulkAdd.y - cancel.y - cancel.height).toBeCloseTo(12);
@@ -2140,7 +2361,7 @@ test("Wishlist selection turns the whole card into one control in each layout an
           viewport: { width, height: 800 },
         });
         await page.setContent(
-          `<style>${css}:root{--body-base-size:14px;--color-text:#343231}</style><div id="root"></div>`,
+          `<style>${css}:root{--body-base-size:14px;--color-text:#343231;--color-text-subtle:#524b46;--color-line:#9d9d9d;--radius-sm:8px;--color-text-inverse:#fef4eb}</style><div id="root"></div>`,
         );
         await page.addScriptTag({ content: bundle.outputFiles[0].text });
         await page.evaluate((presentation) => {
@@ -2161,6 +2382,27 @@ test("Wishlist selection turns the whole card into one control in each layout an
             ? page.getByRole("region", { name: "wishlist.title" })
             : page.getByRole("dialog", { name: "wishlist.title" });
         const card = wishlist.getByRole("list").getByRole("listitem").first();
+        if (mode === "page") {
+          for (const allowLayoutSwitch of [false, true]) {
+            await page.evaluate((allowLayoutSwitch) => {
+              window.renderWishlist({ allowLayoutSwitch, saveForLater: true });
+            }, allowLayoutSwitch);
+            const select = wishlist.getByRole("button", {
+              name: "wishlist.select",
+              exact: true,
+            });
+            await expect(select).toBeVisible();
+            await expect(select).toHaveCSS("height", "54px");
+            await expect(select).toHaveCSS("font-weight", "400");
+            await select.click();
+            await expect(
+              card.getByRole("button", { name: "wishlist.selectItem" }),
+            ).toHaveAttribute("aria-pressed", "false");
+            await wishlist
+              .getByRole("button", { name: "actions.cancel" })
+              .click();
+          }
+        }
         for (const layout of ["grid", "list"]) {
           await wishlist
             .getByRole("button", { name: `wishlist.${layout}`, exact: true })
@@ -2181,6 +2423,22 @@ test("Wishlist selection turns the whole card into one control in each layout an
           await expect(card.locator(":scope > div[inert]")).toHaveCount(3);
           await expect(card.locator(":scope > button")).toHaveCount(1);
           await expect(selectCard).toHaveAttribute("aria-pressed", "true");
+          const tickbox = card
+            .locator(":scope > div")
+            .first()
+            .locator('span[aria-hidden="true"]');
+          await expect(tickbox).toHaveCSS("width", "20px");
+          await expect(tickbox).toHaveCSS("height", "20px");
+          await expect(tickbox).toHaveCSS("border-radius", "8px");
+          await expect(tickbox).toHaveCSS("border-width", "1px");
+          await expect(tickbox).toHaveCSS("border-color", "rgb(157, 157, 157)");
+          await expect(tickbox).toHaveCSS(
+            "background-color",
+            "rgb(82, 75, 70)",
+          );
+          await expect(tickbox).toHaveCSS("color", "rgb(254, 244, 235)");
+          await expect(tickbox.locator("svg")).toHaveCSS("width", "16px");
+          await expect(tickbox.locator("svg")).toHaveCSS("height", "16px");
           await expect(selectCard).toHaveCSS("box-shadow", "none");
           await selectCard.focus();
           await card
@@ -2190,6 +2448,12 @@ test("Wishlist selection turns the whole card into one control in each layout an
           await expect(selectCard).toBeFocused();
           await page.keyboard.press("Space");
           await expect(selectCard).toHaveAttribute("aria-pressed", "false");
+          await expect(tickbox.locator("svg")).toHaveCount(0);
+          await expect(tickbox).toHaveCSS("border-radius", "8px");
+          await expect(tickbox).toHaveCSS(
+            "background-color",
+            "rgb(82, 75, 70)",
+          );
           const actions = card.locator(":scope > div").last();
           await actions.scrollIntoViewIfNeeded();
           const bounds = await actions.boundingBox();
@@ -2244,7 +2508,7 @@ test("Wishlist Select truncates a long label beside Grid/List", async () => {
       const text = select.getByText(label, { exact: true });
       await expect(text).toHaveCSS("text-overflow", "ellipsis");
       await expect(text).toHaveAttribute("title", label);
-      await expect(select).toHaveCSS("height", "52px");
+      await expect(select).toHaveCSS("height", "54px");
       await expect(select.locator("svg")).toBeVisible();
       await expect
         .poll(() =>
@@ -2269,6 +2533,68 @@ test("Wishlist Select truncates a long label beside Grid/List", async () => {
   }
 });
 
+test("Mobile Wishlist Page keeps Select and Grid/List together when the list title wraps", async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    await page.setContent(`<style>${css}</style><div id="root"></div>`);
+    await page.addScriptTag({ content: bundle.outputFiles[0].text });
+    for (const [width, name, wrapped] of [
+      [600, "Home", false],
+      [320, "Home", true],
+      [600, "Home", false],
+      [600, "Favorite designs for the living room and dining room", true],
+      [430, "Favorite designs for the living room and dining room", true],
+      [320, "Furniture".repeat(12), true],
+    ]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.evaluate(
+        (listName) =>
+          window.renderWishlist(
+            { allowLayoutSwitch: true },
+            { name: listName },
+          ),
+        name,
+      );
+      const heading = page.getByRole("heading", { name, exact: true });
+      await expect(heading).toBeVisible();
+      const summary = await heading.locator("../..").boundingBox();
+      const select = page.getByRole("button", {
+        name: "wishlist.select",
+        exact: true,
+      });
+      await expect(select.locator("..")).toHaveCSS(
+        "justify-content",
+        wrapped ? "space-between" : "flex-end",
+      );
+      const button = await select.boundingBox();
+      const toggle = await page
+        .getByRole("group", { name: "wishlist.layout" })
+        .boundingBox();
+      expect(toggle.y).toBeCloseTo(button.y);
+      expect(toggle.x + toggle.width).toBeCloseTo(width - 16);
+      expect(toggle.x - button.x - button.width).toBeGreaterThanOrEqual(11.99);
+      if (wrapped) {
+        expect(button.y - summary.y - summary.height).toBeCloseTo(12);
+        expect(button.x).toBeCloseTo(summary.x);
+      } else {
+        expect(toggle.x - button.x - button.width).toBeCloseTo(12);
+        expect(button.x - summary.x - summary.width).toBeGreaterThanOrEqual(12);
+      }
+      await select.click();
+      const cancel = page.getByRole("button", {
+        name: "actions.cancel",
+        exact: true,
+      });
+      await expect(cancel).toBeVisible();
+      await cancel.click();
+      await expect(select).toBeVisible();
+    }
+  } finally {
+    await browser.close();
+  }
+});
+
 test("Wishlist toolbar groups Select and Grid/List based on available space", async () => {
   const browser = await chromium.launch();
   const longName = "Favorite designs for the living room and dining room";
@@ -2277,6 +2603,8 @@ test("Wishlist toolbar groups Select and Grid/List based on available space", as
       ["popup", 834, "My wishlist"],
       ["popup", 390, longName],
       ["popup", 834, longName],
+      ["drawer", 480, "Home"],
+      ["drawer", 1440, "Home"],
       ["drawer", 390, longName],
       ["drawer", 834, longName],
       ["drawer", 1440, longName],
@@ -2291,25 +2619,36 @@ test("Wishlist toolbar groups Select and Grid/List based on available space", as
       await page.addScriptTag({ content: bundle.outputFiles[0].text });
       await page.evaluate(
         ({ presentation, listName }) =>
-          window.renderOverlay(presentation, { name: listName }),
+          window.renderOverlay(presentation, {
+            name: listName,
+            merchantOverrides:
+              listName === "Home"
+                ? { wishlist: { select: "Select", itemCount: "18 items" } }
+                : undefined,
+          }),
         { presentation: mode, listName: name },
       );
       await page.getByRole("button", { name: "Open wishlist" }).click();
       const dialog = page.getByRole("dialog", { name: "wishlist.title" });
       const summary = dialog.getByRole("heading", { name }).locator("../..");
       const select = dialog.getByRole("button", {
-        name: "wishlist.select",
+        name: name === "Home" ? "Select" : "wishlist.select",
         exact: true,
       });
       const switcher = dialog.getByRole("group", { name: "wishlist.layout" });
       await expect(select).toBeVisible();
       const tools = switcher.locator("..");
-      const [summaryBox, selectBox, switchBox, toolsBox] = await Promise.all([
-        summary.boundingBox(),
-        select.boundingBox(),
-        switcher.boundingBox(),
-        tools.boundingBox(),
-      ]);
+      await page.evaluate(() => document.fonts.ready);
+      // Sample all related bounds in the same render frame. Separate protocol
+      // calls can straddle the responsive toolbar's ResizeObserver update.
+      const [summaryBox, selectBox, switchBox, toolsBox] = await tools.evaluate(
+        (element) => [
+          element.previousElementSibling?.getBoundingClientRect().toJSON(),
+          element.querySelector("button")?.getBoundingClientRect().toJSON(),
+          element.querySelector("fieldset")?.getBoundingClientRect().toJSON(),
+          element.getBoundingClientRect().toJSON(),
+        ],
+      );
       assert.ok(summaryBox && selectBox && switchBox && toolsBox);
       expect(selectBox.y).toBeCloseTo(switchBox.y);
       expect(selectBox.x + selectBox.width).toBeLessThan(switchBox.x);
@@ -2321,7 +2660,7 @@ test("Wishlist toolbar groups Select and Grid/List based on available space", as
           summaryBox.y + summaryBox.height / 2,
           0,
         );
-        expect(switchBox.x - selectBox.x - selectBox.width).toBeCloseTo(12, 0);
+        expect(switchBox.x - selectBox.x - selectBox.width).toBeCloseTo(12);
       }
       expect(switchBox.x + switchBox.width).toBeCloseTo(
         toolsBox.x + toolsBox.width,
@@ -2337,16 +2676,25 @@ test("Wishlist overlays keep their tabs and responsive lists usable without leav
   const browser = await chromium.launch();
   try {
     for (const mode of ["popup", "drawer"]) {
-      const { selectAllLabel, visibleItems } = {
-        popup: { selectAllLabel: "Select loaded items", visibleItems: 8 },
-        drawer: { selectAllLabel: "wishlist.selectAll", visibleItems: 18 },
+      const { selectAllLabel, visibleItems, thumbToken } = {
+        popup: {
+          selectAllLabel: "Select loaded items",
+          visibleItems: 8,
+          thumbToken: "--color-text-light",
+        },
+        drawer: {
+          selectAllLabel: "wishlist.selectAll",
+          visibleItems: 18,
+          thumbToken: "--color-text-subtle",
+        },
       }[mode];
       for (const width of [390, 834, 1440]) {
         const page = await browser.newPage({
           viewport: { width, height: 800 },
         });
+        const hoverColor = "rgb(151, 151, 151)";
         await page.setContent(
-          `<style>${css}:root{--color-background:white;--page-padding:32px;--body-base-size:14px}</style><div id="root"></div>`,
+          `<style>${css}:root{--color-background:white;--page-padding:32px;--body-base-size:14px;${thumbToken}:${hoverColor}}</style><div id="root"></div>`,
         );
         await page.addScriptTag({ content: bundle.outputFiles[0].text });
         await page.evaluate(
@@ -2359,6 +2707,39 @@ test("Wishlist overlays keep their tabs and responsive lists usable without leav
         await expect(
           dialog.getByText("Chair 1", { exact: true }),
         ).toBeVisible();
+        const listTabs = dialog.getByRole("navigation", {
+          name: "wishlist.lists",
+        });
+        await expect(listTabs).toHaveCSS("overflow-x", "auto");
+        await expect(listTabs).toHaveCSS(
+          "scrollbar-width",
+          width === 1440 ? "auto" : "none",
+        );
+        if (mode === "drawer" && width === 1440) {
+          const thumbColor = () =>
+            listTabs.evaluate((node) => {
+              const style = getComputedStyle(node, "::-webkit-scrollbar-thumb");
+              return style.backgroundColor;
+            });
+          await page.mouse.move(0, 0);
+          await expect.poll(thumbColor).toBe("rgba(0, 0, 0, 0)");
+          await expect(listTabs).toHaveCSS("transition-duration", "0.2s");
+          await listTabs.hover();
+          await expect.poll(thumbColor).toBe(hoverColor);
+          await page.mouse.move(0, 0);
+          await expect.poll(thumbColor).toBe("rgba(0, 0, 0, 0)");
+          expect(
+            await listTabs.evaluate(
+              (node) => node.scrollWidth > node.clientWidth,
+            ),
+          ).toBe(true);
+          await listTabs.evaluate((node) => {
+            node.scrollLeft = node.scrollWidth;
+          });
+          expect(
+            await listTabs.evaluate((node) => node.scrollLeft),
+          ).toBeGreaterThan(0);
+        }
         const grid = dialog.getByRole("list");
         const columns = () =>
           grid.evaluate(
@@ -2369,7 +2750,7 @@ test("Wishlist overlays keep their tabs and responsive lists usable without leav
           const bag = grid
             .getByRole("button", { name: "Add to bag", exact: true })
             .first();
-          await expect(bag).toHaveCSS("height", "52px");
+          await expect(bag).toHaveCSS("height", "54px");
           await expect(bag).toHaveCSS(
             "padding-inline",
             { 390: "8px", 834: "16px", 1440: "24px" }[width],
@@ -2403,21 +2784,23 @@ test("Wishlist overlays keep their tabs and responsive lists usable without leav
           name: "wishlist.select",
           exact: true,
         });
-        await expect(select).toHaveCSS("height", "52px");
-        await expect(gridSwitch).toHaveCSS("height", "52px");
-        await expect(listSwitch).toHaveCSS("height", "52px");
+        await expect(select).toHaveCSS("height", "54px");
+        await expect(gridSwitch).toHaveCSS("height", "54px");
+        await expect(listSwitch).toHaveCSS("height", "54px");
         const heading = dialog.getByRole("heading", {
           name: "My Wishlist",
           exact: true,
         });
         const summary = await heading.locator("../..").boundingBox();
         const titleBox = await heading.boundingBox();
-        const countBox = await dialog
+        const countBox = await heading
+          .locator("../..")
           .getByText("(wishlist.itemCount)", { exact: true })
           .boundingBox();
         assert.ok(titleBox && countBox);
         expect(countBox.y - titleBox.y - titleBox.height).toBeCloseTo(2);
-        const iconGap = await dialog
+        const iconGap = await heading
+          .locator("../..")
           .getByText("(wishlist.itemCount)", { exact: true })
           .evaluate((count) => {
             const icon = count.nextElementSibling?.querySelector("svg");
@@ -2464,7 +2847,7 @@ test("Wishlist overlays keep their tabs and responsive lists usable without leav
             "width",
             { 390: "104px", 834: "138px", 1440: "138px" }[width],
           );
-          await expect(move).toHaveCSS("height", "52px");
+          await expect(move).toHaveCSS("height", "54px");
           await expect(move).toHaveCSS("gap", "8px");
           await expect(move).toHaveCSS("font-family", /DM Sans/);
           await expect(move).toHaveCSS("font-size", "14px");
@@ -2505,9 +2888,15 @@ test("Wishlist overlays keep their tabs and responsive lists usable without leav
           }),
         ).toHaveCount(visibleItems);
 
-        await dialog
-          .getByRole("link", { name: /wishlist.savedForLater/ })
-          .click();
+        const wishlistTab = dialog.getByRole("link", { name: /My Wishlist/ });
+        const savedTab = dialog.getByRole("link", {
+          name: /wishlist.savedForLater/,
+        });
+        await expect(wishlistTab).toHaveCSS("height", "54px");
+        await expect(savedTab).toHaveCSS("height", "54px");
+        await savedTab.click();
+        await expect(wishlistTab).toHaveCSS("height", "54px");
+        await expect(savedTab).toHaveCSS("height", "54px");
         await expect(
           dialog.getByRole("heading", { name: "wishlist.savedEmpty" }),
         ).toBeVisible();
@@ -2530,10 +2919,10 @@ test("Wishlist overlays keep their tabs and responsive lists usable without leav
         await expect(visit).toBeInViewport();
         await expect(addAll).toBeInViewport();
         await expect(visit).toHaveCSS("font-family", /DM Sans/);
-        await expect(visit).toHaveCSS("font-size", "16px");
-        await expect(visit).toHaveCSS("font-weight", "400");
-        await expect(visit).toHaveCSS("line-height", "25.6px");
-        await expect(visit).toHaveCSS("letter-spacing", "0.16px");
+        await expect(visit).toHaveCSS("font-size", "14px");
+        await expect(visit).toHaveCSS("font-weight", "600");
+        await expect(visit).toHaveCSS("line-height", "22.4px");
+        await expect(visit).toHaveCSS("letter-spacing", "0.14px");
         await expect(visit).toHaveCSS("text-decoration-line", "underline");
         await expect(visit).toHaveCSS("text-decoration-skip-ink", "none");
         await expect(visit).toHaveCSS("text-underline-position", "from-font");
@@ -2549,6 +2938,73 @@ test("Wishlist overlays keep their tabs and responsive lists usable without leav
         await page.keyboard.press("Escape");
         await expect(dialog).toBeHidden();
         await expect(trigger).toBeFocused();
+        await page.close();
+      }
+    }
+  } finally {
+    await browser.close();
+  }
+});
+
+test("Wishlist Page and Popup keep tabs above the toolbar and scroll overflowing lists", async () => {
+  const browser = await chromium.launch();
+  try {
+    for (const mode of ["page", "popup"]) {
+      for (const width of [390, 834, 1440]) {
+        const page = await browser.newPage({
+          viewport: { width, height: 900 },
+        });
+        await page.setContent(`<style>${css}</style><div id="root"></div>`);
+        await page.addScriptTag({ content: bundle.outputFiles[0].text });
+        await page.evaluate((mode) => {
+          const extraLists = Array.from({ length: 8 }, (_, index) => ({
+            id: `list-${index}`,
+            name: `Favorite furniture collection ${index}`,
+            role: "owner",
+          }));
+          if (mode === "page") {
+            window.renderWishlist({}, { extraLists });
+          } else {
+            window.renderOverlay(mode, { extraLists });
+          }
+        }, mode);
+        if (mode === "popup") {
+          await page.getByRole("button", { name: "Open wishlist" }).click();
+        }
+        const tabs = page.getByRole("navigation", { name: "wishlist.lists" });
+        await expect(tabs).toBeVisible();
+        if (mode === "page" || width === 1440) {
+          await expect(tabs).toHaveCSS("flex-wrap", "nowrap");
+          await expect(tabs).toHaveCSS("overflow-x", "auto");
+          if (width === 1440)
+            await expect(tabs).toHaveCSS("transition-duration", "0.2s");
+          expect(
+            await tabs.evaluate((node) => node.scrollWidth > node.clientWidth),
+          ).toBe(true);
+          await tabs.evaluate((node) => {
+            node.scrollLeft = node.scrollWidth;
+          });
+          expect(
+            await tabs.evaluate((node) => node.scrollLeft),
+          ).toBeGreaterThan(0);
+        } else {
+          await expect(tabs).toHaveCSS("scrollbar-width", "none");
+        }
+        if (mode === "page") {
+          const heading = page.getByRole("heading", {
+            name: "My Wishlist",
+            exact: true,
+          });
+          const toolbar = heading.locator("../../..");
+          const tabBox = await tabs.boundingBox();
+          const toolbarBox = await toolbar.boundingBox();
+          expect(toolbarBox.y - tabBox.y - tabBox.height).toBeCloseTo(36);
+        }
+        expect(
+          await page.evaluate(
+            () => document.documentElement.scrollWidth <= innerWidth,
+          ),
+        ).toBe(true);
         await page.close();
       }
     }
@@ -2793,6 +3249,832 @@ test("Empty Wishlist uses Aspen recommendation cards with the selected product s
         await expect(dialog).toHaveCount(0);
       }
     }
+  } finally {
+    await browser.close();
+  }
+});
+
+test("Wishlist Popup and Drawer center an accessible spinner until initial data loads", async () => {
+  const browser = await chromium.launch();
+  try {
+    for (const mode of ["popup", "drawer"]) {
+      for (const width of [390, 834, 1440]) {
+        const page = await browser.newPage({
+          viewport: { width, height: 900 },
+        });
+        await page.setContent(`<style>${css}</style><div id="root"></div>`);
+        await page.addScriptTag({ content: bundle.outputFiles[0].text });
+        await page.evaluate((mode) => {
+          window.holdWishlistLoad = true;
+          window.renderOverlay(mode);
+        }, mode);
+        const trigger = page.getByRole("button", { name: "Open wishlist" });
+        await trigger.click();
+        const dialog = page.getByRole("dialog", { name: "wishlist.title" });
+        const status = dialog.getByRole("status");
+        await expect(status).toHaveText("system.loading");
+        const spinner = status.locator("svg");
+        await expect(spinner).toBeVisible();
+        await expect(spinner).toHaveCSS("animation-name", "spin");
+        await expect(spinner).toHaveAttribute("aria-hidden", "true");
+        const centered = await spinner.evaluate((node) => {
+          const bounds = node.getBoundingClientRect();
+          const content = node
+            .closest("output")
+            .parentElement.getBoundingClientRect();
+          return (
+            Math.abs(
+              bounds.x + bounds.width / 2 - content.x - content.width / 2,
+            ) < 1 &&
+            Math.abs(
+              bounds.y + bounds.height / 2 - content.y - content.height / 2,
+            ) < 1
+          );
+        });
+        expect(centered).toBe(true);
+        const close = dialog.getByRole("button", {
+          name: "accessibility.close",
+        });
+        await close.click();
+        await expect(dialog).toHaveCount(0);
+        await expect(trigger).toBeFocused();
+        await trigger.click();
+        await expect(status).toBeVisible();
+        await page.evaluate(() => window.resolveWishlistLoad());
+        await expect(status).toHaveCount(0);
+        await expect(
+          dialog.getByText("Chair 1", { exact: true }),
+        ).toBeVisible();
+        await expect(dialog.locator('[aria-busy="true"]')).toHaveCount(0);
+        await page.close();
+      }
+    }
+  } finally {
+    await browser.close();
+  }
+});
+
+test("Wishlist toolbars follow natural Figma spacing without reserving hidden selection controls", async () => {
+  const browser = await chromium.launch();
+  try {
+    const results = [];
+    for (const mode of ["page", "popup", "drawer"])
+      for (const width of [390, 834, 1440])
+        for (const saved of [false, true]) {
+          const page = await browser.newPage({
+            viewport: { width, height: 900 },
+            reducedMotion: "reduce",
+          });
+          await page.setContent(
+            `<style>${css}:root{--body-base-size:14px}</style><div id="root"></div>`,
+          );
+          await page.addScriptTag({ content: bundle.outputFiles[0].text });
+          await page.evaluate(
+            ({ mode, saved }) => {
+              const appearance = {
+                allowLayoutSwitch: true,
+                saveForLater: true,
+              };
+              if (mode === "page")
+                window.renderWishlist(appearance, { viewingSaved: saved });
+              else window.renderOverlay(mode, { saved: true, appearance });
+            },
+            { mode, saved },
+          );
+          if (mode !== "page") {
+            await page.getByRole("button", { name: "Open wishlist" }).click();
+            if (saved)
+              await page
+                .getByRole("link", { name: /wishlist.savedForLater/ })
+                .click();
+          }
+          const surface =
+            mode === "page"
+              ? page.getByRole("region", { name: "wishlist.title" })
+              : page.getByRole("dialog", { name: "wishlist.title" });
+          const heading = surface.getByRole("heading", {
+            name: saved ? "wishlist.savedForLater" : "My Wishlist",
+            exact: true,
+          });
+          const toolbar = heading.locator("../../..");
+          const listSwitch = surface.getByRole("button", {
+            name: "wishlist.list",
+            exact: true,
+          });
+          if (saved) await listSwitch.click();
+          const list = surface.getByRole("list").first();
+          const before = await toolbar.boundingBox();
+          const beforeList = await list.boundingBox();
+          const expectedGap = mode === "page" && width < 1033 ? 28 : 36;
+          expect(beforeList.y - before.y - before.height).toBeCloseTo(
+            expectedGap,
+          );
+          await expect(
+            surface.getByRole("heading", {
+              name: saved ? "wishlist.savedForLater" : "My Wishlist",
+              exact: true,
+              includeHidden: true,
+            }),
+          ).toHaveCount(1);
+          const select = surface.getByRole("button", {
+            name: "wishlist.select",
+            exact: true,
+          });
+          if (await select.isVisible()) await select.click();
+          else {
+            await surface
+              .getByRole("button", { name: "wishlist.listOptions" })
+              .first()
+              .click();
+            await page
+              .getByRole("menuitem", { name: "wishlist.selectMultiple" })
+              .click();
+          }
+          const after = await toolbar.boundingBox();
+          const afterList = await list.boundingBox();
+          // Extra action rows may increase the toolbar height, but must not
+          // introduce another gap or a hidden toolbar beneath the visible one.
+          expect(afterList.y - after.y - after.height).toBeCloseTo(expectedGap);
+          expect(afterList.y - after.y - (beforeList.y - before.y)).toBeCloseTo(
+            after.height - before.height,
+          );
+          await surface
+            .getByRole("button", { name: "actions.cancel", exact: true })
+            .click();
+          const cancelled = await toolbar.boundingBox();
+          const cancelledList = await list.boundingBox();
+          expect(cancelled.height).toBeCloseTo(before.height);
+          expect(cancelledList.y - cancelled.y).toBeCloseTo(
+            beforeList.y - before.y,
+          );
+          await expect(
+            surface.getByRole("button", {
+              name: "actions.cancel",
+              exact: true,
+            }),
+          ).toHaveCount(0);
+          results.push({
+            mode,
+            width,
+            saved,
+            before: before.height,
+            after: after.height,
+            delta: after.height - before.height,
+          });
+          await page.close();
+        }
+    expect(results).toHaveLength(18);
+  } finally {
+    await browser.close();
+  }
+});
+
+test("Unavailable wishlist items cannot block adding eligible selections or footer items", async () => {
+  const browser = await chromium.launch();
+  try {
+    for (const mode of ["page", "popup", "drawer"]) {
+      for (const saved of [false, true]) {
+        const page = await browser.newPage({
+          viewport: { width: 1440, height: 900 },
+          reducedMotion: "reduce",
+        });
+        await page.setContent(
+          `<style>${css}:root{--color-text-light:#979797;--radius-sm:8px}</style><div id="root"></div>`,
+        );
+        await page.addScriptTag({ content: bundle.outputFiles[0].text });
+        await page.evaluate(
+          ({ mode, saved }) => {
+            const items = [
+              {
+                productId: "eligible",
+                variantId: "v1",
+                merchandiseId: "v1",
+                quantity: 1,
+                title: "Eligible",
+                handle: "eligible",
+                swatches: [],
+              },
+              {
+                productId: "unavailable",
+                variantId: "v2",
+                merchandiseId: null,
+                quantity: 1,
+                title: "Unavailable chair",
+                handle: "unavailable",
+                swatches: [],
+              },
+              {
+                productId: "plan",
+                variantId: "v3",
+                merchandiseId: null,
+                needsSellingPlanSelection: true,
+                quantity: 1,
+                title: "Subscription chair",
+                handle: "plan",
+                swatches: [],
+              },
+            ];
+            if (mode === "page")
+              window.renderWishlist(
+                { allowLayoutSwitch: true, saveForLater: true },
+                { items, viewingSaved: saved },
+              );
+            else {
+              window.renderOverlay(mode, { saved: true });
+              window.overlayWishlist.items = items;
+              window.savedItems = items;
+            }
+          },
+          { mode, saved },
+        );
+        if (mode !== "page") {
+          await page.getByRole("button", { name: "Open wishlist" }).click();
+          if (saved)
+            await page
+              .getByRole("link", { name: /wishlist.savedForLater/ })
+              .click();
+        }
+        const surface =
+          mode === "page"
+            ? page.getByRole("region", { name: "wishlist.title" })
+            : page.getByRole("dialog", { name: "wishlist.title" });
+        const unavailableRow = surface
+          .getByRole("list")
+          .first()
+          .getByRole("listitem")
+          .filter({
+            has: page.getByRole("link", {
+              name: "Unavailable chair",
+              exact: true,
+            }),
+          });
+        await expect(
+          unavailableRow.getByRole("button", {
+            name: "Unavailable",
+            exact: true,
+          }),
+        ).toBeDisabled();
+        await expect(
+          unavailableRow.getByRole("button", { name: "wishlist.listOptions" }),
+        ).toBeEnabled();
+        await expect(
+          unavailableRow
+            .locator(":scope > div")
+            .nth(1)
+            .getByRole("link", { name: "Unavailable chair", exact: true }),
+        ).toHaveCSS("color", "rgb(151, 151, 151)");
+        await expect(unavailableRow.locator(":scope > div").first()).toHaveCSS(
+          "opacity",
+          "1",
+        );
+        if (mode !== "page")
+          await expect(
+            surface.getByRole("button", {
+              name: "Add all to bag",
+              exact: true,
+            }),
+          ).toBeEnabled();
+        await surface
+          .getByRole("button", { name: "wishlist.select", exact: true })
+          .click();
+        await surface
+          .getByRole("button", { name: "wishlist.selectAll", exact: true })
+          .click();
+        const checked = surface.getByRole("button", {
+          name: "wishlist.selectItem",
+          pressed: true,
+        });
+        await expect(checked).toHaveCount(3);
+        for (const checkbox of await checked.all()) {
+          await expect(checkbox).toBeEnabled();
+        }
+        await surface
+          .getByRole("button", { name: "wishlist.deleteSelected", exact: true })
+          .click();
+        expect(
+          (await page.evaluate(() => window.wishlistMutation)).fields,
+        ).toEqual([
+          ["listId", saved ? "saved" : "main"],
+          ["intent", "remove-items"],
+          ["item", "eligible:v1"],
+          ["item", "plan:v3"],
+          ["item", "unavailable:v2"],
+        ]);
+        const add = surface
+          .getByRole("button", {
+            name: saved ? "wishlist.moveToCart" : "Add to bag",
+            exact: true,
+          })
+          .first();
+        await expect(add).toBeEnabled();
+        await add.click();
+        if (!saved)
+          expect(await page.evaluate(() => window.addedLines)).toEqual([
+            { merchandiseId: "v1", quantity: 1 },
+          ]);
+        else
+          expect(
+            (await page.evaluate(() => window.savedTransfer)).fields.filter(
+              ([key]) => key === "productId",
+            ),
+          ).toEqual([["productId", "eligible"]]);
+        await page.close();
+      }
+    }
+  } finally {
+    await browser.close();
+  }
+});
+
+test("All-unavailable wishlists keep bulk purchase disabled while item removal stays usable", async () => {
+  const browser = await chromium.launch();
+  try {
+    for (const mode of ["page", "popup", "drawer"]) {
+      const page = await browser.newPage({
+        viewport: { width: 390, height: 900 },
+      });
+      await page.setContent(`<style>${css}</style><div id="root"></div>`);
+      await page.addScriptTag({ content: bundle.outputFiles[0].text });
+      await page.evaluate((mode) => {
+        const items = [
+          {
+            productId: "blocked",
+            variantId: "v1",
+            merchandiseId: null,
+            quantity: 1,
+            title: "Blocked",
+            handle: "blocked",
+            swatches: [],
+          },
+        ];
+        if (mode === "page")
+          window.renderWishlist({ allowLayoutSwitch: true }, { items });
+        else {
+          window.renderOverlay(mode);
+          window.overlayWishlist.items = items;
+        }
+      }, mode);
+      if (mode !== "page")
+        await page.getByRole("button", { name: "Open wishlist" }).click();
+      const surface =
+        mode === "page"
+          ? page.getByRole("region", { name: "wishlist.title" })
+          : page.getByRole("dialog", { name: "wishlist.title" });
+      if (mode !== "page")
+        await expect(
+          surface.getByRole("button", { name: "Add all to bag", exact: true }),
+        ).toBeDisabled();
+      await surface
+        .getByRole("button", { name: "wishlist.listOptions" })
+        .click();
+      await expect(
+        page.getByRole("menuitem", {
+          name: "wishlist.deleteSelected",
+          exact: true,
+        }),
+      ).toBeEnabled();
+      await page
+        .getByRole("menuitem", { name: "wishlist.selectMultiple" })
+        .click();
+      await surface
+        .getByRole("button", { name: "wishlist.selectAll", exact: true })
+        .click();
+      await expect(
+        surface.getByRole("button", { name: "wishlist.selectItem" }),
+      ).toHaveAttribute("aria-pressed", "true");
+      await expect(
+        surface.getByRole("button", {
+          name: "wishlist.deleteSelected",
+          exact: true,
+        }),
+      ).toBeEnabled();
+      await expect(
+        surface
+          .getByRole("button", { name: "Add to bag", exact: true })
+          .first(),
+      ).toBeDisabled();
+      await page.close();
+    }
+  } finally {
+    await browser.close();
+  }
+});
+
+test("Wishlist capacity updates per row, preserves Move/Delete and skips blocked rows in bulk", async () => {
+  const browser = await chromium.launch();
+  try {
+    for (const mode of ["page", "popup", "drawer"]) {
+      for (const saved of [false, true]) {
+        const page = await browser.newPage({
+          viewport: { width: 1440, height: 900 },
+          reducedMotion: "reduce",
+        });
+        page.setDefaultTimeout(4000);
+        await page.setContent(
+          `<style>${css}:root{--color-text:#343231;--color-text-light:#979797}</style><div id="root"></div>`,
+        );
+        await page.addScriptTag({ content: bundle.outputFiles[0].text });
+        await page.evaluate(
+          ({ mode: presentation, saved: viewingSaved }) => {
+            const items = [0, 1, 2].map((i) => ({
+              productId: `product${i}`,
+              variantId: `variant${i}`,
+              merchandiseId: i === 2 ? "variant1" : `variant${i}`,
+              inventory:
+                i === 0
+                  ? null
+                  : {
+                      quantityAvailable: viewingSaved ? 2 : 1,
+                      currentlyNotInStock: false,
+                      quantityRule: {
+                        minimum: 1,
+                        maximum: viewingSaved ? 2 : 1,
+                        increment: 1,
+                      },
+                    },
+              quantity: viewingSaved ? 2 : 1,
+              title: `Chair ${i + 1}`,
+              price: { amount: "35.00", currencyCode: "USD" },
+              compareAtPrice: { amount: "60.00", currencyCode: "USD" },
+              handle: `chair-${i + 1}`,
+              swatches: [],
+            }));
+            const lists = [
+              { id: "another", name: "Another list", role: "owner" },
+            ];
+            if (presentation === "page") {
+              window.renderWishlist(
+                { saveForLater: true },
+                { items, viewingSaved, extraLists: lists },
+              );
+            } else {
+              window.renderOverlay(presentation, {
+                saved: true,
+                extraLists: lists,
+              });
+              window.overlayWishlist.items = items;
+              window.savedItems = items;
+            }
+            window.setCartAtLimit(true);
+          },
+          { mode, saved },
+        );
+        if (mode !== "page") {
+          await page.getByRole("button", { name: "Open wishlist" }).click();
+          if (saved) {
+            await page
+              .getByRole("link", { name: /wishlist.savedForLater/ })
+              .click();
+          }
+        }
+        const row = page.getByRole("listitem").filter({
+          has: page.getByRole("link", { name: "Chair 1", exact: true }),
+        });
+        const button = row.getByRole("button", {
+          name: "Unavailable",
+          exact: true,
+        });
+        await expect(button).toBeDisabled();
+        const details = row.locator(":scope > div").nth(1);
+        const title = details.getByRole("link", { name: "Chair 1" });
+        for (const label of [
+          title,
+          details.getByText("35.00"),
+          details.getByText("60.00"),
+        ]) {
+          await expect(label).toHaveCSS("color", "rgb(151, 151, 151)");
+        }
+        await page.evaluate(() => window.setCartAtLimit(false));
+        await expect(
+          row.getByRole("button", { name: "Add to bag", exact: true }),
+        ).toBeEnabled();
+        await expect(title).toHaveCSS("color", "rgb(52, 50, 49)");
+        await page.evaluate(() => window.setCartAtLimit(true));
+        await expect(button).toBeDisabled();
+        await row.getByRole("button", { name: "wishlist.listOptions" }).click();
+        await page
+          .getByRole("menuitem", { name: "wishlist.moveTo", exact: true })
+          .press("ArrowRight");
+        await page
+          .getByRole("menuitem", { name: /Another list/ })
+          .press("Enter");
+        expect(
+          (await page.evaluate(() => window.wishlistMutation)).fields,
+        ).toContainEqual(["item", "product0:variant0"]);
+        await row.getByRole("button", { name: "wishlist.listOptions" }).click();
+        await page
+          .getByRole("menuitem", {
+            name: "wishlist.deleteSelected",
+            exact: true,
+          })
+          .click();
+        if (saved) {
+          expect(
+            (await page.evaluate(() => window.savedTransfer)).fields,
+          ).toContainEqual(["intent", "discard"]);
+        } else {
+          expect(
+            (await page.evaluate(() => window.wishlistMutation)).fields,
+          ).toContainEqual(["intent", "remove-items"]);
+        }
+        if (mode === "page") {
+          await page
+            .getByRole("button", { name: "wishlist.select", exact: true })
+            .click();
+          await page
+            .getByRole("button", { name: "wishlist.selectAll", exact: true })
+            .click();
+          const checkbox = row.getByRole("button", {
+            name: "wishlist.selectItem",
+          });
+          await expect(checkbox).toBeEnabled();
+          await expect(checkbox).toHaveAttribute("aria-pressed", "true");
+          await page
+            .getByRole("button", {
+              name: saved ? "wishlist.moveToCart" : "Add to bag",
+              exact: true,
+            })
+            .first()
+            .click();
+        } else {
+          await page
+            .getByRole("button", { name: "Add all to bag", exact: true })
+            .click();
+        }
+        if (saved) {
+          const { fields } = await page.evaluate(() => window.savedTransfer);
+          expect(fields.filter(([name]) => name === "productId")).toEqual([
+            ["productId", "product1"],
+          ]);
+        } else {
+          expect(await page.evaluate(() => window.addedLines)).toEqual([
+            { merchandiseId: "variant1", quantity: 1 },
+          ]);
+        }
+        await page.close();
+      }
+    }
+  } finally {
+    await browser.close();
+  }
+});
+
+test("Wishlist skips rows below the minimum or off the quantity increment", async () => {
+  const browser = await chromium.launch();
+  try {
+    for (const saved of [false, true]) {
+      const page = await browser.newPage({
+        viewport: { width: 1440, height: 900 },
+        reducedMotion: "reduce",
+      });
+      await page.setContent(`<style>${css}</style><div id="root"></div>`);
+      await page.addScriptTag({ content: bundle.outputFiles[0].text });
+      await page.evaluate((viewingSaved) => {
+        const items = [0, 1, 2].map((i) => ({
+          productId: `product${i}`,
+          variantId: `variant${i}`,
+          merchandiseId: `variant${i}`,
+          quantity: viewingSaved && i === 1 ? 3 : 1,
+          inventory: {
+            quantityAvailable: 10,
+            currentlyNotInStock: false,
+            quantityRule: {
+              minimum: i === 0 ? 2 : 1,
+              increment: i === 1 ? 2 : 1,
+              maximum: 10,
+            },
+          },
+          title: `Chair ${i + 1}`,
+          handle: `chair-${i + 1}`,
+          swatches: [],
+        }));
+        window.renderOverlay("drawer", { saved: true });
+        window.overlayWishlist.items = items;
+        window.savedItems = items;
+      }, saved);
+      await page.getByRole("button", { name: "Open wishlist" }).click();
+      if (saved) {
+        await page
+          .getByRole("link", { name: /wishlist.savedForLater/ })
+          .click();
+      }
+      const rows = page.getByRole("listitem");
+      await expect(rows.first()).toContainText("Chair 3");
+      for (const title of ["Chair 1", "Chair 2"]) {
+        const row = rows.filter({ hasText: title });
+        await expect(
+          row.getByRole("button", { name: "Unavailable", exact: true }),
+        ).toBeDisabled();
+        await expect(
+          row.getByRole("button", { name: "wishlist.listOptions" }),
+        ).toBeEnabled();
+      }
+      await page
+        .getByRole("button", { name: "Add all to bag", exact: true })
+        .click();
+      if (saved) {
+        const { fields } = await page.evaluate(() => window.savedTransfer);
+        expect(fields.filter(([name]) => name === "productId")).toEqual([
+          ["productId", "product2"],
+        ]);
+      } else {
+        expect(await page.evaluate(() => window.addedLines)).toEqual([
+          { merchandiseId: "variant2", quantity: 1 },
+        ]);
+      }
+      await page.close();
+    }
+  } finally {
+    await browser.close();
+  }
+});
+
+test("Wishlist groups unavailable rows with new transitions first and freezes order while selecting", async () => {
+  const browser = await chromium.launch();
+  try {
+    for (const mode of ["page", "popup", "drawer"]) {
+      for (const saved of [false, true]) {
+        const page = await browser.newPage({
+          viewport: { width: 1440, height: 900 },
+          reducedMotion: "reduce",
+        });
+        await page.setContent(`<style>${css}</style><div id="root"></div>`);
+        await page.addScriptTag({ content: bundle.outputFiles[0].text });
+        await page.evaluate(
+          ({ presentation, viewingSaved }) => {
+            const items = [
+              { title: "Old unavailable X", merchandiseId: null },
+              { title: "Available A", merchandiseId: "variant0" },
+              { title: "Available B", merchandiseId: "variant1" },
+              { title: "Old unavailable Y", merchandiseId: null },
+            ].map((item, i) => ({
+              ...item,
+              productId: `group-product${i}`,
+              variantId: `group-variant${i}`,
+              quantity: 1,
+              inventory: {
+                quantityAvailable: 1,
+                currentlyNotInStock: false,
+                quantityRule: { minimum: 1, maximum: 1, increment: 1 },
+              },
+              handle: `group-item${i}`,
+              swatches: [],
+            }));
+            if (presentation === "page") {
+              window.renderWishlist(
+                { saveForLater: true },
+                { items, viewingSaved },
+              );
+            } else {
+              window.renderOverlay(presentation, { saved: true });
+              window.overlayWishlist.items = items;
+              window.savedItems = items;
+            }
+          },
+          { presentation: mode, viewingSaved: saved },
+        );
+        const overlay = mode !== "page";
+        const open = async () => {
+          await page.getByRole("button", { name: "Open wishlist" }).click();
+          if (saved) {
+            await page
+              .getByRole("link", { name: /wishlist.savedForLater/ })
+              .click();
+          }
+        };
+        if (overlay) {
+          await open();
+        }
+        const surface = overlay
+          ? page.getByRole("dialog", { name: "wishlist.title" })
+          : page.getByRole("region", { name: "wishlist.title" });
+        const titles = surface
+          .getByRole("list")
+          .first()
+          .locator("li > div:nth-child(2) > a");
+        const original = [
+          "Available A",
+          "Available B",
+          "Old unavailable X",
+          "Old unavailable Y",
+        ];
+        const reordered = [
+          "Available B",
+          "Available A",
+          "Old unavailable X",
+          "Old unavailable Y",
+        ];
+        await expect(titles).toHaveText(original);
+        const token = await page.evaluate(() =>
+          window.stageWishlistAdd("variant0"),
+        );
+        expect(token).toBeTruthy();
+        await expect(titles).toHaveText(reordered);
+        await page.evaluate(
+          (pending) => window.clearWishlistAdd(pending),
+          token,
+        );
+        await expect(titles).toHaveText(original);
+        await page.evaluate(() => window.setCartAtLimit(true));
+        await expect(titles).toHaveText(reordered);
+        await page.evaluate(() => window.setCartAtLimit(false));
+        await expect(titles).toHaveText(original);
+        await surface
+          .getByRole("button", { name: "wishlist.select", exact: true })
+          .click();
+        const firstRow = surface
+          .getByRole("list")
+          .first()
+          .getByRole("listitem")
+          .first();
+        const checkbox = firstRow.getByRole("button", {
+          name: "wishlist.selectItem",
+        });
+        await checkbox.click();
+        await page.evaluate(() => window.setCartAtLimit(true));
+        await expect(
+          firstRow.getByRole("button", { name: "Unavailable", exact: true }),
+        ).toBeDisabled();
+        await expect(checkbox).toHaveAttribute("aria-pressed", "true");
+        await expect(titles).toHaveText(original);
+        await surface
+          .getByRole("button", { name: "actions.cancel", exact: true })
+          .click();
+        await expect(titles).toHaveText(reordered);
+        await page.evaluate(() =>
+          window.setCartAtLimit(true, ["variant0", "variant1"]),
+        );
+        await expect(titles).toHaveText(reordered);
+        await page.evaluate(() => window.setCartAtLimit(true));
+        await expect(titles).toHaveText(reordered);
+        if (overlay) {
+          await page.evaluate(() => window.setCartAtLimit(false));
+          await expect(titles).toHaveText(original);
+          await page.keyboard.press("Escape");
+          await expect(surface).toBeHidden();
+          await page.evaluate(() => window.setCartAtLimit(true));
+          await open();
+          await expect(titles).toHaveText(reordered);
+        }
+        await page.close();
+      }
+    }
+  } finally {
+    await browser.close();
+  }
+});
+
+test("Wishlist preserves selected items when the same list refreshes", async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({
+      viewport: { width: 1440, height: 900 },
+      reducedMotion: "reduce",
+    });
+    await page.setContent(`<style>${css}</style><div id="root"></div>`);
+    await page.addScriptTag({ content: bundle.outputFiles[0].text });
+    await page.evaluate(() => {
+      window.refreshWishlist = (titles) =>
+        window.renderWishlist(
+          {},
+          {
+            items: titles.map((title) => ({
+              productId: title,
+              variantId: title,
+              merchandiseId: title,
+              quantity: 1,
+              title,
+              handle: title,
+              swatches: [],
+            })),
+          },
+        );
+      window.refreshWishlist(["Chair", "Desk"]);
+    });
+    await page
+      .getByRole("button", { name: "wishlist.select", exact: true })
+      .click();
+    const row = (title) =>
+      page.getByRole("listitem").filter({ hasText: title });
+    const chairTick = row("Chair").getByRole("button", {
+      name: "wishlist.selectItem",
+    });
+    const deskTick = row("Desk").getByRole("button", {
+      name: "wishlist.selectItem",
+    });
+    await chairTick.click();
+    await deskTick.click();
+
+    await page.evaluate(() => window.refreshWishlist(["Chair", "Lamp"]));
+    await expect(row("Lamp")).toBeVisible();
+    await expect(chairTick).toHaveAttribute("aria-pressed", "true");
+    await expect(row("Desk")).toHaveCount(0);
+
+    await page.evaluate(() =>
+      window.refreshWishlist(["Chair", "Lamp", "Desk"]),
+    );
+    await expect(deskTick).toHaveAttribute("aria-pressed", "false");
+    await expect(chairTick).toHaveAttribute("aria-pressed", "true");
   } finally {
     await browser.close();
   }

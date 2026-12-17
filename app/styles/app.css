@@ -26,6 +26,12 @@
   --breakpoint-desktop: 1033px;
   --container-wishlist-toolbar: 23rem;
   --container-wishlist-item-actions: 36rem;
+  /* List row: purchase (148), Move (104), options (54) and two 10px gaps. */
+  --container-wishlist-list-actions: 326px;
+  /* At 188px the grid row can fit its purchase button and options trigger. */
+  --container-wishlist-grid-actions: 188px;
+  --wishlist-control-size: calc(var(--spacing) * 13.5);
+  --wishlist-action-size: 0.875rem;
 
   --shadow-header: 0 2px 5px #0000000f;
 
@@ -531,6 +537,52 @@
   scrollbar-width: none;
   &::-webkit-scrollbar {
     display: none;
+  }
+}
+
+@property --wishlist-scroll-thumb {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: transparent;
+}
+
+@utility wishlist-tabs-scroll {
+  --wishlist-scroll-thumb: transparent;
+  transition: --wishlist-scroll-thumb 200ms ease;
+  scrollbar-width: thin;
+  scrollbar-color: var(--wishlist-scroll-thumb) transparent;
+
+  &:hover,
+  &:focus-within {
+    --wishlist-scroll-thumb: var(--color-text-light, var(--color-text-subtle));
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    transition: none;
+  }
+
+  @supports selector(::-webkit-scrollbar) {
+    scrollbar-width: auto;
+    scrollbar-color: auto;
+
+    &:hover,
+    &:focus-within {
+      scrollbar-color: auto;
+    }
+  }
+
+  &::-webkit-scrollbar {
+    display: block;
+    height: 8px;
+  }
+
+  &::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  &::-webkit-scrollbar-thumb {
+    border-radius: 999px;
+    background: var(--wishlist-scroll-thumb);
   }
 }
 

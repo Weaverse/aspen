@@ -50,8 +50,9 @@ const bundle = await build({
           { name: "Blue", swatch: { color: "#0000FF" }, firstSelectableVariant: second },
         ] }], tags: [], badges: [{ key: "best_seller", value: "true" }], publishedAt: "2025-01-01",
       };
-      window.start = ({ layout, settings = {}, mobileLayout = false, arrowsShape = "rounded-sm", arrowsColor = "secondary", arrowsIcon = "auto", wishlistSuggestions = false, cartRecommendationsLayout } = {}) => {
+      window.start = ({ layout, hearts, settings = {}, mobileLayout = false, arrowsShape = "rounded-sm", arrowsColor = "secondary", arrowsIcon = "auto", wishlistSuggestions = false, cartRecommendationsLayout } = {}) => {
         window.fixtureSettings = { pcardImageRatio: "1/1", pcardShowOptionValues: true, pcardOptionToShow: "Color", pcardShowImageOnHover: true, ...settings };
+        if (hearts) first.availableForSale = false;
         const element = wishlistSuggestions
           ? React.createElement(WishlistSuggestions, { products: [product] })
           : cartRecommendationsLayout
@@ -59,7 +60,16 @@ const bundle = await build({
           : layout
           ? React.createElement(FeaturedProducts, { layout }, React.createElement(ProductItems, { loaderData: { products: [0,1,2,3,4].map(i => ({ ...product, id: "product-"+i })) }, productsToShow: 5, slidesPerView: 3, arrowsShape, arrowsColor, ...(arrowsIcon === "omitted" ? {} : { arrowsIcon }) }))
           : React.createElement("div", { style: { width: 320 } }, React.createElement(ProductCard, { product, mobileLayout }), React.createElement(ArrowButton, { tone: "neutral", "aria-label": "Recommendation previous" }, React.createElement(CaretLeft)));
-        const router = createMemoryRouter([{ id: "root", path: "*", element: React.createElement(WishlistProvider, { initialWishlist: { authenticated: false, productIds: [] } }, React.createElement(TooltipProvider, null, element)) }]);
+        const initialWishlist = hearts
+          ? { authenticated: true, themivo: true, hiddenProductIds: [], productIds: [], ...hearts.initial }
+          : { authenticated: false, productIds: [] };
+        const router = createMemoryRouter([
+          { id: "root", path: "*", element: React.createElement(WishlistProvider, { initialWishlist }, React.createElement(TooltipProvider, null, element)) },
+          { path: "/api/wishlist", action: async ({request}) => {
+            window.heartRequest = Object.fromEntries(await request.formData());
+            return initialWishlist;
+          } },
+        ], { hydrationData: { loaderData: { root: { usesThemivo: Boolean(hearts), themivoAppearance: hearts?.appearance } } } });
         createRoot(document.getElementById("root")).render(React.createElement(RouterProvider, { router }));
       };
     `,
@@ -189,6 +199,88 @@ async function render(width, options = {}) {
   await page.locator("article:visible").first().waitFor();
   return page;
 }
+
+test("Unavailable hearts use the saved key even when Themivo settings change or fail", async () => {
+  const productId = "gid://shopify/Product/123";
+  for (const [initial, appearance, expected] of [
+    [
+      { savedVariantIds: ["Red"] },
+      null,
+      { intent: "remove", variantId: "Red" },
+    ],
+    [
+      { productIds: [productId] },
+      { productPerVariant: true },
+      { intent: "remove" },
+    ],
+    [
+      { savedVariantIds: ["Blue"] },
+      { productPerVariant: true },
+      { intent: "add", variantId: "Red" },
+    ],
+    [{}, null, { intent: "add", variantId: "Red", resolveVariant: "true" }],
+    [{}, { productPerVariant: false }, { intent: "add" }],
+  ]) {
+    const page = await render(390, {
+      settings: { pcardEnableWishlist: true },
+      hearts: { initial, appearance },
+    });
+    try {
+      const heart = page
+        .locator("article button[aria-pressed][aria-label^='wishlist.']")
+        .first();
+      await expect(heart).toHaveAttribute(
+        "aria-pressed",
+        String(expected.intent === "remove"),
+      );
+      await heart.click();
+      await page.waitForFunction(() => window.heartRequest, null, {
+        timeout: 3000,
+      });
+      assert.deepEqual(await page.evaluate(() => window.heartRequest), {
+        productId,
+        ...expected,
+      });
+    } finally {
+      await page.close();
+    }
+  }
+});
+
+test("clicking a different color preserves the product-level wishlist entry", async () => {
+  const productId = "gid://shopify/Product/123";
+  const page = await render(1440, {
+    settings: { pcardEnableWishlist: true },
+    hearts: {
+      initial: { productIds: [productId] },
+      appearance: { productPerVariant: true },
+    },
+  });
+  try {
+    const heart = page
+      .locator("article button[aria-pressed][aria-label^='wishlist.']")
+      .first();
+    await expect(heart).toHaveAttribute("aria-pressed", "true");
+    await page
+      .getByRole("button", {
+        name: "product.selectOptionValue:Blue",
+        exact: true,
+      })
+      .click();
+    await expect(heart).toHaveAttribute("aria-pressed", "false");
+    await heart.click();
+    await page.waitForFunction(() => window.heartRequest, null, {
+      timeout: 3000,
+    });
+    assert.deepEqual(await page.evaluate(() => window.heartRequest), {
+      productId,
+      variantId: "Blue",
+      intent: "add",
+    });
+  } finally {
+    await page.close();
+  }
+});
 
 test("resting product card information aligns with the image", async () => {
   for (const layout of [undefined, "carousel", "grid"]) {

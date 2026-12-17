@@ -1,4 +1,6 @@
+import { gql as storefrontGql } from "@shopify/hydrogen";
 import { gql } from "@shopify/hydrogen/customer-account";
+import { CacheNone } from "./cache";
 import { unwrapStorefront } from "./storefront";
 import type { AppLoadContext } from "react-router";
 import type { CartApiQueryFragment } from "~/graphql/storefront-types";
@@ -11,6 +13,7 @@ import {
   type WishlistApiResponse,
 } from "../types/wishlist.ts";
 
+const MAX_NODES_PER_QUERY = 250;
 const API = "https://wishlist-edge.themivo.com/api/v1";
 const GUEST_KEY = "themivoGuest";
 const RULES_TTL = 180_000;
@@ -398,6 +401,8 @@ export function themivoErrorKey(error: unknown) {
         return "errors.wishlistLimit";
       case "not_found":
         return "wishlist.notFound";
+      case "move_variant_conflict":
+        return "wishlist.moveVariantConflict";
       case "cart_line_unsupported":
         return "wishlist.cartLineUnsupported";
       case "cart_item_already_saved":
@@ -722,6 +727,100 @@ async function savedCartList(context: Context, shopper: Shopper) {
   );
 }
 
+// Only product-level saves that overlap explicit variants need a Shopify lookup.
+// Use the same variant as hydrateThemivoItems, including for sold-out products.
+async function moveIndex(
+  context: Context,
+  items: ThemivoItem[],
+  destination: ThemivoItem[],
+) {
+  const products = new Set(items.map((item) => item.productId));
+  const candidates = [
+    ...items,
+    ...destination.filter((item) => products.has(item.productId)),
+  ];
+  const explicit = new Set(
+    candidates.filter((item) => item.variantId).map((item) => item.productId),
+  );
+  const ids = [
+    ...new Set(
+      candidates
+        .filter((item) => !item.variantId && explicit.has(item.productId))
+        .map((item) => productGid(item.productId)),
+    ),
+  ];
+  const defaults = new Map<string, string>();
+  for (let start = 0; start < ids.length; start += MAX_NODES_PER_QUERY) {
+    const batch = ids.slice(start, start + MAX_NODES_PER_QUERY);
+    const { nodes } = unwrapStorefront(
+      await context.storefront.graphql(
+        storefrontGql(`
+        query ThemivoMoveVariants($ids: [ID!]!, $country: CountryCode, $language: LanguageCode)
+          @inContext(country: $country, language: $language) {
+          nodes(ids: $ids) {
+            ... on Product { id selectedOrFirstAvailableVariant { id } }
+          }
+        }
+      `),
+        { variables: { ids: batch }, cache: CacheNone() },
+      ),
+    );
+    for (const node of nodes) {
+      if (
+        node &&
+        "selectedOrFirstAvailableVariant" in node &&
+        node.selectedOrFirstAvailableVariant
+      ) {
+        defaults.set(
+          node.id,
+          numericId(node.selectedOrFirstAvailableVariant.id, "ProductVariant"),
+        );
+      }
+    }
+    if (batch.some((id) => !defaults.has(id))) {
+      throw new ThemivoError("unavailable", 503);
+    }
+  }
+  const key = ({ productId, variantId }: ThemivoItem) =>
+    `${productId}:${variantId || defaults.get(productGid(productId)) || ""}`;
+  const variantsByKey = new Map<string, Set<string>>();
+  function add(item: ThemivoItem) {
+    const resolved = key(item);
+    const variants = variantsByKey.get(resolved) ?? new Set<string>();
+    variants.add(item.variantId);
+    variantsByKey.set(resolved, variants);
+  }
+  for (const item of destination) {
+    add(item);
+  }
+  return {
+    hasDifferentStoredKey(item: ThemivoItem) {
+      const variants = variantsByKey.get(key(item));
+      return Boolean(variants && !variants.has(item.variantId));
+    },
+    add,
+  };
+}
+
+async function destinationItems(
+  context: Context,
+  list: ThemivoList,
+  snapshot: Snapshot,
+) {
+  if (list.role === "owner") {
+    return snapshot.items.filter((item) => item.listId === list.id);
+  }
+  // Editor memberships have no items in the shopper snapshot.
+  const items: ThemivoItem[] = [];
+  let cursor: string | null = null;
+  do {
+    const { page } = await readThemivoList(context, list.id, cursor);
+    items.push(...page.items);
+    cursor = page.nextCursor;
+  } while (cursor);
+  return items;
+}
+
 export async function changeThemivoWishlistPageItems(
   context: Context,
   form: FormData,
@@ -746,15 +845,17 @@ export async function changeThemivoWishlistPageItems(
   if (fromSaved) {
     if (
       !savedListName ||
-      !destination ||
-      destination.role === "viewer" ||
-      destination.kind === "saved_for_later"
+      (toListId &&
+        (!destination ||
+          destination.role === "viewer" ||
+          destination.kind === "saved_for_later"))
     ) {
       throw new ThemivoError("forbidden", 403);
     }
     return serializeCartTransfer(context, shopper, () =>
-      moveSavedCartItems(context, shopper, {
-        destinationId: destination.id,
+      changeSavedWishlistItems(context, shopper, {
+        destination,
+        snapshot,
         keys: new Set(form.getAll("item")),
         rules,
       }),
@@ -808,88 +909,67 @@ export async function changeThemivoWishlistPageItems(
     throw new ThemivoError("not_found", 404);
   }
 
-  const changeItems = async () => {
-    let saved = toSaved ? await savedCartList(context, shopper) : undefined;
-    let savedId = saved?.id;
-    const savedKeys = new Set(
-      saved?.items.map(
-        ({ productId, variantId }) => `${productId}:${variantId}`,
-      ),
-    );
-    let changed = 0;
-    try {
-      for (const { productId, variantId } of items) {
-        const item = { productId, variantId };
-        if (toSaved && savedListName) {
-          if (rules.hideButton.includes(productId)) {
-            throw new ThemivoError("forbidden", 403);
-          }
-          savedId ??= await createSavedCartList(
-            context,
-            shopper,
-            savedListName,
-          );
-          const key = `${productId}:${variantId}`;
-          if (!savedKeys.has(key)) {
-            const result = (await mutate(context, shopper, "/items", {
-              method: "POST",
-              body: {
-                listId: savedId,
-                productId,
-                ...(variantId && { variantId }),
-                quantity: 1,
-              },
-            })) as { changed?: boolean };
-            if (!result?.changed) {
-              saved = await savedCartList(context, shopper);
-              if (
-                !saved?.items.some(
-                  (entry) =>
-                    entry.productId === productId &&
-                    entry.variantId === variantId,
-                )
-              ) {
-                throw new ThemivoError("unavailable", 503);
-              }
-            }
-            savedKeys.add(key);
-          }
-        }
-        const result = (
-          !toSaved && destination
-            ? await mutate(context, shopper, "/items/move", {
-                method: "POST",
-                body: { ...item, fromListId: listId, toListId: destination.id },
-              })
-            : await mutate(context, shopper, "/items", {
-                method: "DELETE",
-                body: { ...item, listId },
-              })
-        ) as { changed?: boolean } | null;
-        if (!toSaved && result?.changed === false) {
-          throw new ThemivoError("not_found", 404);
-        }
-        changed += 1;
-      }
-    } catch (error) {
-      return { changed, error: themivoErrorKey(error) };
-    }
-    return { changed };
-  };
-  return toSaved
-    ? serializeCartTransfer(context, shopper, changeItems)
-    : changeItems();
+  if (destination && !toSaved) {
+    return moveToWishlist(context, shopper, {
+      sourceId: listId,
+      items,
+      destination,
+      snapshot,
+    });
+  }
+
+  if (toSaved && savedListName) {
+    return serializeCartTransfer(context, shopper, async () => {
+      const saved = await savedCartList(context, shopper);
+      return moveSelectedItems(context, shopper, {
+        sourceId: listId,
+        items,
+        targetItems: saved?.items ?? [],
+        targetId: saved?.id,
+        savedListName,
+        savedRules: rules,
+      });
+    });
+  }
+
+  return removeWishlistItems(context, shopper, listId, items);
 }
 
-async function moveSavedCartItems(
+async function removeWishlistItems(
+  context: Context,
+  shopper: Shopper,
+  listId: string,
+  items: ThemivoItem[],
+) {
+  let changed = 0;
+  try {
+    for (const { productId, variantId } of items) {
+      const result = (await mutate(context, shopper, "/items", {
+        method: "DELETE",
+        body: { productId, variantId, listId },
+      })) as { changed?: boolean } | null;
+      if (result?.changed === false) {
+        throw new ThemivoError("not_found", 404);
+      }
+      changed += 1;
+    }
+  } catch (error) {
+    return { changed, error: themivoErrorKey(error) };
+  }
+  return { changed };
+}
+
+async function changeSavedWishlistItems(
   context: Context,
   shopper: Shopper,
   {
-    destinationId,
+    destination,
+    snapshot,
     keys,
     rules,
   }: {
-    destinationId: string;
+    destination?: ThemivoList;
+    snapshot: Snapshot;
     keys: Set<FormDataEntryValue>;
     rules: Rules;
   },
@@ -904,28 +984,100 @@ async function moveSavedCartItems(
     throw new ThemivoError("not_found", 404);
   }
 
+  if (!destination) {
+    return removeWishlistItems(context, shopper, saved.id, items);
+  }
+
+  return moveToWishlist(context, shopper, {
+    sourceId: saved.id,
+    items,
+    destination,
+    snapshot,
+    savedRules: rules,
+  });
+}
+
+async function moveToWishlist(
+  context: Context,
+  shopper: Shopper,
+  {
+    sourceId,
+    items,
+    destination,
+    snapshot,
+    savedRules,
+  }: {
+    sourceId: string;
+    items: ThemivoItem[];
+    destination: ThemivoList;
+    snapshot: Snapshot;
+    savedRules?: Rules;
+  },
+) {
+  try {
+    return await moveSelectedItems(context, shopper, {
+      sourceId,
+      items,
+      targetItems: await destinationItems(context, destination, snapshot),
+      targetId: destination.id,
+      savedRules,
+    });
+  } catch (error) {
+    return { changed: 0, error: themivoErrorKey(error) };
+  }
+}
+
+async function moveSelectedItems(
+  context: Context,
+  shopper: Shopper,
+  {
+    sourceId,
+    items,
+    targetItems,
+    targetId,
+    savedListName,
+    savedRules,
+  }: {
+    sourceId: string;
+    items: ThemivoItem[];
+    targetItems: ThemivoItem[];
+    targetId?: string;
+    savedListName?: string;
+    savedRules?: Rules;
+  },
+) {
   let changed = 0;
   try {
-    for (const { productId, variantId } of items) {
-      if (rules.hideButton.includes(productId)) {
+    const index = await moveIndex(context, items, targetItems);
+    for (const entry of items) {
+      const { productId, variantId } = entry;
+      if (savedRules?.hideButton.includes(productId)) {
         throw new ThemivoError("forbidden", 403);
       }
-      // Both lists live in Themivo. A single move avoids deleting a later save.
+      // Themivo moves an exact stored key in one operation. It cannot merge
+      // a product-level entry with a differently keyed variant safely.
+      if (index.hasDifferentStoredKey(entry)) {
+        throw new ThemivoError("move_variant_conflict", 409);
+      }
+      if (!targetId && savedListName) {
+        targetId = await createSavedCartList(context, shopper, savedListName);
+      }
       const moved = (await mutate(context, shopper, "/items/move", {
         method: "POST",
         body: {
           productId,
-          ...(variantId && { variantId }),
-          fromListId: saved.id,
-          toListId: destinationId,
+          ...((variantId || !savedRules) && { variantId }),
+          fromListId: sourceId,
+          toListId: targetId,
         },
       })) as { changed?: boolean } | null;
       if (moved?.changed === false) {
         throw new ThemivoError("not_found", 404);
       }
-      if (moved?.changed !== true) {
+      if (moved?.changed !== true && (moved || savedRules)) {
         throw new ThemivoError("unavailable", 503);
       }
+      index.add(entry);
       changed += 1;
     }
   } catch (error) {

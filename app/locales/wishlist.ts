@@ -74,6 +74,8 @@ const catalogs = {
       moveToCart: "Remettre dans le panier",
       cartLineUnsupported:
         "Les options de cet article empêchent de le mettre de côté.",
+      moveVariantConflict:
+        "Cette variante figure déjà sous une autre entrée dans la liste de destination. Votre article reste enregistré.",
       cartItemAlreadySaved:
         "Cette variante est déjà mise de côté. L’article est toujours dans votre panier.",
       cartChangedDuringSave:
@@ -191,6 +193,8 @@ const catalogs = {
       moveToCart: "Mover al carrito",
       cartLineUnsupported:
         "Las opciones de este artículo impiden guardarlo para más tarde.",
+      moveVariantConflict:
+        "Esta variante ya está en la lista de destino con otra entrada. Tu artículo sigue guardado.",
       cartItemAlreadySaved:
         "Esta variante ya está guardada para más tarde. El artículo sigue en tu carrito.",
       cartChangedDuringSave:

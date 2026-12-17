@@ -1,7 +1,6 @@
 import {
   BagIcon,
   CaretDownIcon,
-  CheckIcon,
   DotsThreeVerticalIcon,
 } from "@phosphor-icons/react";
 import * as Menu from "@radix-ui/react-dropdown-menu";
@@ -9,6 +8,7 @@ import { type ComponentProps, type ReactNode, useState } from "react";
 import { useRouteLoaderData } from "react-router";
 import { Button } from "~/components/button";
 import { TransferCartItem } from "~/components/cart/cart-saved-for-later";
+import { canAddCartLines, useCartStore } from "~/components/cart/store";
 import Link from "~/components/link";
 import { AddToCartButton } from "~/components/product/add-to-cart-button";
 import { SwatchPreview } from "~/components/product/swatch";
@@ -21,9 +21,16 @@ import { MEDIA_DESKTOP, MEDIA_FROM_TABLET } from "~/utils/breakpoints";
 import { cn } from "~/utils/cn";
 import {
   wishlistBodyActionText,
+  wishlistButtonHeight,
+  wishlistDrawerImageSize,
+  wishlistListImageSizes,
+  wishlistListRow,
+  wishlistListStyle,
+  wishlistMobileOptionsWidth,
   wishlistControl as control,
   wishlistTextOpticalSize,
 } from "./themivo-wishlist-page-styles";
+import { wishlistCartLine } from "./wishlist-cart-lines";
 
 type Item = Awaited<ReturnType<typeof loader>>["items"][number];
 
@@ -56,7 +63,6 @@ const menuContent =
 const menuItem =
   "cursor-pointer rounded-(--radius-xs) uppercase outline-none data-highlighted:underline";
 const purchaseContainer = "min-w-0 flex-1 lg:col-span-2";
-const itemActionHeight = "h-13";
 const purchaseButton = cn(
   control,
   "w-full whitespace-normal py-4! max-md:px-2!",
@@ -72,20 +78,19 @@ const listActionStyles: Record<
 > = {
   popup: {
     row: "max-md:gap-x-2.5",
-    purchase: "max-md:px-3! max-md:text-[0.875rem] max-md:leading-none",
+    purchase:
+      "max-md:px-3! max-md:text-(length:--wishlist-action-size) max-md:leading-none",
     move: `min-w-34.5 py-0 ${wishlistTextOpticalSize} max-md:w-26 max-md:min-w-0 max-md:px-4`,
-    options: "max-md:w-13.5",
+    options: wishlistMobileOptionsWidth,
   },
   page: {
-    row: "lg:gap-x-2.5",
+    row: "max-md:@container/wishlist-actions gap-x-2.5 max-md:col-span-full md:grid md:grid-cols-[minmax(0,1fr)_auto]",
     move: `w-full px-2 py-0 ${wishlistTextOpticalSize}`,
-    options: "[&>svg]:size-3.5",
+    options: `${wishlistMobileOptionsWidth} [&>svg]:size-3.5`,
   },
   drawer: undefined,
 };
 const gridImageSizes = `${MEDIA_DESKTOP} 25vw, ${MEDIA_FROM_TABLET} 33vw, 50vw`;
-const overlayListThumb = "grid-cols-[min(8.875rem,45%)_minmax(0,1fr)]";
-const listImageSizes = `${MEDIA_DESKTOP} 168px, 50vw`;
 
 function ItemMenu({
   children,
@@ -110,7 +115,7 @@ function ItemMenu({
           variant="outline"
           animate={false}
           className={cn(
-            itemActionHeight,
+            wishlistButtonHeight,
             "w-13 p-0",
             grid && "border-line",
             triggerClassName,
@@ -219,6 +224,18 @@ function MoveSubmenu({
   );
 }
 
+function purchaseLabelClassName(
+  bagOnlyOnMobile: boolean,
+  compactGridAction: boolean,
+) {
+  return cn(
+    "min-w-0 truncate",
+    compactGridAction &&
+      "@max-wishlist-grid-actions/wishlist-grid:overflow-visible @max-wishlist-grid-actions/wishlist-grid:whitespace-normal @max-wishlist-grid-actions/wishlist-grid:text-balance",
+    bagOnlyOnMobile && "max-md:sr-only",
+  );
+}
+
 export function WishlistPageItem({
   item,
   layout,
@@ -286,14 +303,19 @@ export function WishlistPageItem({
         .join(" / ")
     : undefined;
   const fields = { productId: item.productId, variantId: item.variantId };
-  const canPurchase = Boolean(item.merchandiseId);
+  const cartLine = wishlistCartLine(item, saved);
+  const canPurchase = useCartStore((state) =>
+    Boolean(cartLine && canAddCartLines(state, [cartLine])),
+  );
+  const compactGridAction = !overlay && !list && canPurchase;
   const usePopupPurchaseStyle = overlay === "popup" && canPurchase;
   const itemPurchaseButton = cn(
     usePopupPurchaseStyle
       ? cn(popupPurchaseButton, listActions?.purchase)
       : purchaseButton,
-    itemActionHeight,
     "py-0!",
+    compactGridAction &&
+      "@max-wishlist-grid-actions/wishlist-grid:gap-0.5 @max-wishlist-grid-actions/wishlist-grid:px-0.5!",
     overlay === "drawer" && (list || !canPurchase ? "md:px-1!" : "md:px-2!"),
     overlay === "drawer" && canPurchase && "text-body",
     overlay === "drawer" && !list && canPurchase && "md:gap-1",
@@ -301,22 +323,20 @@ export function WishlistPageItem({
   );
   const purchaseLabel = canPurchase
     ? t("wishlist.addToBag")
-    : t("product.soldOut");
+    : t("product.unavailable");
   const mobileGridBagOnly = canPurchase && overlay && !list;
   const purchaseContent = (
     <>
       <span
-        className={cn(
-          "min-w-0 truncate",
-          mobileGridBagOnly && "max-md:sr-only",
+        className={purchaseLabelClassName(
+          Boolean(mobileGridBagOnly),
+          compactGridAction,
         )}
         title={purchaseLabel}
       >
         {purchaseLabel}
       </span>
-      {(overlay || !list || !canPurchase) && (
-        <BagIcon aria-hidden="true" size={14} className="shrink-0" />
-      )}
+      <BagIcon aria-hidden="true" size={14} className="shrink-0" />
     </>
   );
   const itemPurchaseContainer = overlay
@@ -325,15 +345,17 @@ export function WishlistPageItem({
         popupList && "@min-wishlist-item-actions/wishlist:col-span-2",
         popupList && canPurchase && "max-md:min-w-34.5",
       )
-    : purchaseContainer;
+    : cn(purchaseContainer, list && "md:col-span-2");
   const showMove = list && destinations.length > 0;
-  const moveClassName = overlay ? "min-w-0" : "hidden lg:block";
+  const moveClassName = overlay
+    ? "min-w-0"
+    : "min-w-0 max-md:w-26 @max-wishlist-list-actions/wishlist-actions:w-21";
   const savedPurchaseContainer = cn(
     itemPurchaseContainer,
     list &&
       (!moveSaved || destinations.length === 0) &&
       !overlay &&
-      "lg:col-span-1",
+      "md:col-span-1 lg:col-span-1",
   );
   const viewProduct = (
     <Link
@@ -355,12 +377,12 @@ export function WishlistPageItem({
       sizes={
         overlay && list
           ? popupList
-            ? `${MEDIA_FROM_TABLET} 168px, 142px`
-            : "142px"
+            ? wishlistListImageSizes
+            : wishlistDrawerImageSize
           : overlay === "drawer"
             ? "(max-width: 430px) 42vw, 195px"
             : list
-              ? listImageSizes
+              ? wishlistListImageSizes
               : gridImageSizes
       }
       alt={item.image.altText ?? item.title}
@@ -414,8 +436,11 @@ export function WishlistPageItem({
                   popupList &&
                     "@min-wishlist-item-actions/wishlist:col-span-1 @min-wishlist-item-actions/wishlist:grid @min-wishlist-item-actions/wishlist:grid-cols-[minmax(0,1fr)_auto]",
                 )
-              : "lg:grid lg:grid-cols-[minmax(0,1fr)_auto]"
-            : "mt-auto",
+              : undefined
+            : cn(
+                "mt-auto",
+                compactGridAction && "max-md:@container/wishlist-grid",
+              ),
         )}
       >
         {saved ? (
@@ -440,7 +465,7 @@ export function WishlistPageItem({
               intent="discard"
               fields={fields}
               disabled={busy}
-              className={list && !overlay ? "lg:col-start-2" : undefined}
+              className={list && !overlay ? "md:col-start-2" : undefined}
               renderTrigger={({ disabled, submit }) => (
                 <ItemMenu
                   disabled={disabled}
@@ -484,7 +509,7 @@ export function WishlistPageItem({
                   variant="secondary"
                   containerClassName={itemPurchaseContainer}
                   className={itemPurchaseButton}
-                  disabled={!item.merchandiseId || busy}
+                  disabled={!canPurchase || busy}
                   cartOpenTiming={onAdded ? "manual" : "success"}
                   onAdded={onAdded}
                 >
@@ -525,6 +550,10 @@ export function WishlistPageItem({
   }
 
   function renderItemDetails() {
+    const unavailableText =
+      !canPurchase && !item.needsSellingPlanSelection
+        ? "text-(--color-text-light)"
+        : undefined;
     return (
       <div
         inert={selecting}
@@ -534,7 +563,9 @@ export function WishlistPageItem({
           list
             ? popupList
               ? "gap-3"
-              : "gap-2"
+              : overlay
+                ? "gap-2"
+                : "gap-3 lg:gap-2"
             : "gap-3 font-dm-sans tracking-[0.02em]",
         )}
       >
@@ -542,7 +573,7 @@ export function WishlistPageItem({
           <ul
             className={cn(
               "flex flex-wrap items-center",
-              list ? "gap-1" : "gap-2",
+              list ? (overlay ? "gap-1" : "gap-2 lg:gap-1") : "gap-2",
             )}
           >
             {item.swatches.map(({ name, value, color, image, selected }) => (
@@ -561,18 +592,25 @@ export function WishlistPageItem({
           to={href}
           className={cn(
             "block wrap-anywhere text-start font-semibold uppercase",
+            list && !overlay && "leading-(--text-sm--line-height)",
             !list && "leading-(--body-base-line-height) text-body",
+            unavailableText,
           )}
         >
           {item.title}
           {variantLabel && (
-            <span className="ms-2 inline-block font-normal text-body-subtle normal-case">
+            <span
+              className={cn(
+                "ms-2 inline-block font-normal text-body-subtle normal-case",
+                unavailableText,
+              )}
+            >
               {variantLabel}
             </span>
           )}
         </Link>
         {saved && item.quantity > 1 && (
-          <p className="text-body-subtle">
+          <p className={cn("text-body-subtle", unavailableText)}>
             {t("product.quantity")} {item.quantity}
           </p>
         )}
@@ -583,12 +621,14 @@ export function WishlistPageItem({
             className={cn(
               "flex-wrap",
               list ? "gap-2" : "gap-2.5 font-normal leading-none text-body",
+              unavailableText,
             )}
-            compareAtPriceClassName={
+            compareAtPriceClassName={cn(
               list
                 ? "text-(--color-compare-price-text) line-through"
-                : "text-(--color-text-light) line-through decoration-solid decoration-from-font [text-decoration-skip-ink:none] [text-underline-position:from-font]"
-            }
+                : "text-(--color-text-light) line-through decoration-solid decoration-from-font [text-decoration-skip-ink:none] [text-underline-position:from-font]",
+              unavailableText,
+            )}
           />
         )}
       </div>
@@ -597,17 +637,17 @@ export function WishlistPageItem({
 
   return (
     <li
+      style={list ? wishlistListStyle : undefined}
       className={cn(
         "relative min-w-0",
         list
-          ? overlay
-            ? cn(
-                "grid items-center gap-x-6 gap-y-4 px-px",
-                overlayListThumb,
-                popupList &&
-                  "@min-wishlist-item-actions/wishlist:grid-cols-[minmax(0,10.5rem)_minmax(0,1fr)_minmax(0,12.5rem)]",
-              )
-            : "grid grid-rows-[auto_1fr_auto] gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,2fr)_minmax(0,2fr)] lg:grid-rows-1 lg:items-center lg:gap-6"
+          ? [
+              wishlistListRow,
+              popupList &&
+                "@min-wishlist-item-actions/wishlist:grid-cols-[minmax(0,var(--wishlist-thumb-tablet))_minmax(0,1fr)_minmax(0,12.5rem)]",
+              !overlay &&
+                "md:grid-cols-[var(--wishlist-thumb-tablet)_minmax(0,1fr)_12.5rem] lg:grid-cols-[var(--wishlist-thumb-tablet)_minmax(0,1fr)_minmax(10rem,1fr)] lg:grid-rows-1 lg:gap-6 lg:px-0",
+            ]
           : "flex flex-col gap-5 px-px",
       )}
     >
@@ -626,15 +666,25 @@ export function WishlistPageItem({
           <span
             aria-hidden="true"
             className={cn(
-              "absolute top-2.5 grid size-5 place-items-center text-(--btn-primary-text)",
-              overlay
-                ? "rounded-(--radius-sm) border border-line bg-(--color-text-subtle)"
-                : "rounded-full bg-(--btn-primary-bg)",
-              list && overlay ? "start-2.5" : "end-2.5",
-              list && !overlay && "lg:start-2.5 lg:end-auto",
+              "absolute top-2.5 grid size-5 place-items-center rounded-(--radius-sm) border border-line bg-(--color-text-subtle) text-body-inverse",
+              list ? "start-2.5" : "end-2.5",
             )}
           >
-            {selection && <CheckIcon size={12} />}
+            {selection && (
+              <svg
+                width={16}
+                height={16}
+                viewBox="0 0 16 16"
+                fill="currentColor"
+              >
+                <path
+                  fillRule="evenodd"
+                  transform="translate(4.16666 4.5)"
+                  d="M8.162.123a.5.5 0 0 1 .048.706l-5.238 6a.5.5 0 0 1-.753 0L.123 4.429a.5.5 0 1 1 .754-.658L2.595 5.74 7.457.171a.5.5 0 0 1 .705-.048Z"
+                  clipRule="evenodd"
+                />
+              </svg>
+            )}
           </span>
         )}
       </div>

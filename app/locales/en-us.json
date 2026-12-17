@@ -468,6 +468,7 @@
     "savedForLater": "Saved for later",
     "moveToCart": "Move to cart",
     "cartLineUnsupported": "This item’s options cannot be saved for later.",
+    "moveVariantConflict": "This variant is already in the destination under a different entry. Your original item is still saved.",
     "cartItemAlreadySaved": "This variant is already saved for later. Your cart item is still in the cart.",
     "cartChangedDuringSave": "Your cart changed before the item could be saved. Review the quantity and try again.",
     "cartTransferIncomplete": "The transfer could not be completed. Check your cart and saved items before trying again.",
