@@ -97,6 +97,35 @@ export async function loader({ request, context }: LoaderFunctionArgs) {
   }
 }
 
+async function resolveAddedVariant(
+  context: ActionFunctionArgs["context"],
+  request: Request,
+  variantId: string | null,
+  missingSettings: boolean,
+) {
+  const guest = !(await context.customerAccount.isLoggedIn());
+  if (!guest && !missingSettings) {
+    return variantId;
+  }
+  const appearance = await readThemivoAppearance(
+    context.env.PUBLIC_STORE_DOMAIN,
+    new URL(request.url).origin,
+    context.storefront.i18n,
+    context,
+  );
+  // Never guess the storage key when the page could not load the settings.
+  if (!appearance) {
+    throw new ThemivoError("unavailable", 503);
+  }
+  if (guest && !appearance.guestWishlist) {
+    throw new ThemivoError("login_required", 401);
+  }
+  if (appearance.productPerVariant && !variantId) {
+    throw new ThemivoError("bad_request", 400);
+  }
+  return appearance.productPerVariant ? variantId : null;
+}
+
 export async function action({ request, context }: ActionFunctionArgs) {
   if (request.method !== "POST") {
     return wishlistResponse(
@@ -115,33 +144,27 @@ export async function action({ request, context }: ActionFunctionArgs) {
       const form = await request.formData();
       const productId = String(form.get("productId") ?? "");
       const intent = form.get("intent");
-      const variantId = form.get("variantId");
+      const rawVariant = form.get("variantId");
       if (
         !WISHLIST_PRODUCT_ID_PATTERN.test(productId) ||
         (intent !== "add" && intent !== "remove") ||
-        (variantId !== null &&
-          (typeof variantId !== "string" ||
-            !/^gid:\/\/shopify\/ProductVariant\/\d+$/.test(variantId)))
+        (rawVariant !== null &&
+          (typeof rawVariant !== "string" ||
+            !/^gid:\/\/shopify\/ProductVariant\/\d+$/.test(rawVariant)))
       ) {
         throw new ThemivoError("bad_request", 400);
       }
-      if (intent === "add" && !(await context.customerAccount.isLoggedIn())) {
-        const appearance = await readThemivoAppearance(
-          context.env.PUBLIC_STORE_DOMAIN,
-          new URL(request.url).origin,
-          context.storefront.i18n,
+      let variantId = typeof rawVariant === "string" ? rawVariant : null;
+      if (intent === "add") {
+        variantId = await resolveAddedVariant(
           context,
+          request,
+          variantId,
+          form.get("resolveVariant") === "true",
         );
-        // An unavailable config cannot grant permission to create a guest list.
-        if (!appearance) {
-          throw new ThemivoError("unavailable", 503);
-        }
-        if (!appearance.guestWishlist) {
-          throw new ThemivoError("login_required", 401);
-        }
       }
       if (
-        typeof variantId === "string" &&
+        variantId &&
         !(await themivoVariantBelongsToProduct(
           context.storefront,
           variantId,
@@ -155,7 +178,7 @@ export async function action({ request, context }: ActionFunctionArgs) {
           context,
           productId,
           intent,
-          typeof variantId === "string" ? variantId : undefined,
+          variantId ?? undefined,
         ),
       );
     } catch (error) {

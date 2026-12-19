@@ -16,18 +16,16 @@ export function ProductCardWishlistButton({
   aspenAppearance = false,
   productId,
   variantId,
+  defaultVariantId,
   productTitle,
   className,
-  showOnMobile = false,
-  showOnTablet = false,
 }: {
   aspenAppearance?: boolean;
   productId: string;
   variantId?: string;
+  defaultVariantId?: string;
   productTitle: string;
   className?: string;
-  showOnMobile?: boolean;
-  showOnTablet?: boolean;
 }) {
   const { t } = useTranslation();
   const root = useRouteLoaderData<RootLoader>("root");
@@ -47,15 +45,10 @@ export function ProductCardWishlistButton({
     isUpdating,
     isWishlisted,
     setupRequired,
-    themivo,
     toggle,
   } = useWishlist();
-  const savedVariant =
-    themivo && root?.themivoAppearance?.productPerVariant
-      ? variantId
-      : undefined;
-  const saved = isWishlisted(productId, savedVariant);
-  const updating = isUpdating(productId, savedVariant);
+  const saved = isWishlisted(productId, variantId, defaultVariantId);
+  const updating = isUpdating(productId, variantId, defaultVariantId);
   const label = t(saved ? "wishlist.remove" : "wishlist.add", {
     product: productTitle,
   });
@@ -93,12 +86,7 @@ export function ProductCardWishlistButton({
       aria-label={label}
       aria-pressed={saved}
       className={cn(
-        "absolute z-20 size-9 items-center justify-center rounded-full text-body transition-[color,opacity,transform] hover:scale-105 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-body disabled:cursor-wait disabled:opacity-50",
-        appearance || showOnMobile
-          ? "flex"
-          : showOnTablet
-            ? "hidden md:flex"
-            : "hidden lg:flex",
+        "absolute z-20 flex size-9 items-center justify-center rounded-full text-body transition-[color,opacity,transform] hover:scale-105 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-body disabled:cursor-wait disabled:opacity-50",
         position,
         appearance?.cardShowOnHover &&
           !saved &&
@@ -107,7 +95,7 @@ export function ProductCardWishlistButton({
       )}
       style={themivoButtonAppearance(appearance, { iconOnly: true })}
       disabled={isLoading || updating}
-      onClick={() => toggle(productId, savedVariant)}
+      onClick={() => toggle(productId, variantId, defaultVariantId)}
       title={
         setupRequired
           ? t("wishlist.setupRequired")

@@ -19,9 +19,14 @@ import {
   wishlistPageItems,
   wishlistSectionHeading,
 } from "./themivo-wishlist-page-styles";
+import {
+  useWishlistItemOrder,
+  wishlistItemKey,
+} from "./use-wishlist-item-order";
 import { useWishlistLayout } from "./use-wishlist-layout";
 import { WishlistEmptyImage } from "./wishlist-empty-image";
 import { WishlistLayoutSwitch } from "./wishlist-layout-switch";
+import { useWishlistInventoryPolicies } from "./wishlist-cart-lines";
 
 type Item = Awaited<ReturnType<typeof hydrateThemivoItems>>[number];
 
@@ -35,6 +40,8 @@ export function ThemivoWishlistItems({ items }: { items: Item[] }) {
     appearance?.wishlistLayout ?? "list",
     allowSwitch,
   );
+  useWishlistInventoryPolicies(items);
+  const orderedItems = useWishlistItemOrder(items);
   if (!items.length) {
     return (
       <div className="flex flex-col items-center gap-3 pt-10 text-center">
@@ -74,9 +81,9 @@ export function ThemivoWishlistItems({ items }: { items: Item[] }) {
         data-wishlist-layout={layout}
         className={cn(wishlistPageItems, wishlistPageColumns[layout])}
       >
-        {items.map((item) => (
+        {orderedItems.map((item) => (
           <WishlistPageItem
-            key={`${item.productId}:${item.variantId}`}
+            key={wishlistItemKey(item)}
             item={item}
             layout={layout}
             distinguishVariant={productsWithVariants.has(item.productId)}

@@ -14,7 +14,7 @@ export function ThemivoWishlistPageLayout({
       className="bg-background text-body"
       aria-labelledby="wishlist-title"
     >
-      <div className="mx-auto flex max-w-7xl flex-col gap-12 px-5 pt-20 pb-30 md:px-8 lg:px-10">
+      <div className="mx-auto flex max-w-7xl flex-col gap-12 px-4 pt-20 pb-30 md:px-8 lg:px-10">
         <header className="flex flex-col gap-3">
           <h1
             id="wishlist-title"

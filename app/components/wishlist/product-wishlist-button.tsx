@@ -7,12 +7,14 @@ import type { RootLoader } from "~/root";
 import { cn } from "~/utils/cn";
 import { translateError } from "~/utils/translated-error";
 import { themivoButtonAppearance } from "./themivo-button-appearance";
+import { wishlistControlHeight } from "./themivo-wishlist-page-styles";
 import { WishlistIcon } from "./wishlist-icon";
 import { useWishlist } from "./wishlist-provider";
 
 export function ProductWishlistButton({
   productId,
   variantId,
+  defaultVariantId,
   productTitle,
   useAspenAppearance = false,
   onImage: imagePlacement,
@@ -21,6 +23,7 @@ export function ProductWishlistButton({
 }: {
   productId: string;
   variantId?: string;
+  defaultVariantId?: string;
   productTitle: string;
   useAspenAppearance?: boolean;
   onImage?: boolean;
@@ -48,10 +51,8 @@ export function ProductWishlistButton({
     onImage || compact ? "icon" : (appearance?.productDisplay ?? "icon");
   const wrapLabel = belowCart && display !== "icon";
   const fullWidth = !onImage && appearance?.productFullWidth === true;
-  const savedVariant =
-    themivo && appearance?.productPerVariant ? variantId : undefined;
-  const saved = isWishlisted(productId, savedVariant);
-  const updating = isUpdating(productId, savedVariant);
+  const saved = isWishlisted(productId, variantId, defaultVariantId);
+  const updating = isUpdating(productId, variantId, defaultVariantId);
   const hidden = isHidden(productId);
   const countEnabled =
     themivo &&
@@ -132,7 +133,7 @@ export function ProductWishlistButton({
             })
       }
       disabled={isLoading || updating}
-      onClick={() => toggle(productId, savedVariant)}
+      onClick={() => toggle(productId, variantId, defaultVariantId)}
       title={
         setupRequired
           ? t("wishlist.setupRequired")
@@ -200,7 +201,7 @@ function productWishlistButtonStyles({
     useAspenAppearance && "size-9 rounded-full border-0 bg-transparent",
     hasTextOrCount && "min-w-fit gap-2 px-3 whitespace-nowrap",
     wrapLabel &&
-      "h-auto min-h-13.5 w-auto min-w-0 max-w-full py-1.5 text-center whitespace-normal",
+      `h-auto ${wishlistControlHeight} w-auto min-w-0 max-w-full py-1.5 text-center whitespace-normal`,
     belowCart && !fullWidth && "self-start",
     fullWidth && "w-full",
   ];

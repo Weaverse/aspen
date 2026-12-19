@@ -20,13 +20,25 @@ type WishlistContextValue = {
   authenticated: boolean;
   error?: string;
   isLoading: boolean;
-  isUpdating: (productId: string, variantId?: string) => boolean;
-  isWishlisted: (productId: string, variantId?: string) => boolean;
+  isUpdating: (
+    productId: string,
+    variantId?: string,
+    defaultVariantId?: string,
+  ) => boolean;
+  isWishlisted: (
+    productId: string,
+    variantId?: string,
+    defaultVariantId?: string,
+  ) => boolean;
   setupRequired: boolean;
   themivo: boolean;
   count: number;
   isHidden: (productId: string) => boolean;
-  toggle: (productId: string, variantId?: string) => void;
+  toggle: (
+    productId: string,
+    variantId?: string,
+    defaultVariantId?: string,
+  ) => void;
 };
 
 const WishlistContext = createContext<WishlistContextValue | null>(null);
@@ -161,8 +173,28 @@ export function WishlistProvider({
     return () => clearTimeout(timeout);
   }, [toast]);
 
+  const perVariant = themivo
+    ? root?.themivoAppearance?.productPerVariant
+    : false;
+  // Match the stored key before applying the current setting to a new heart.
+  const resolveHeart = useCallback(
+    (productId: string, variantId?: string, defaultVariantId?: string) => {
+      if (themivo && variantId && savedVariantIds.has(variantId)) {
+        return { saved: true, variant: variantId };
+      }
+      const saved =
+        productIds.has(productId) &&
+        (!variantId || perVariant === false || variantId === defaultVariantId);
+      return {
+        saved,
+        variant: !saved && perVariant !== false ? variantId : undefined,
+      };
+    },
+    [perVariant, productIds, savedVariantIds, themivo],
+  );
+
   const toggle = useCallback(
-    (productId: string, variantId?: string) => {
+    (productId: string, variantId?: string, defaultVariantId?: string) => {
       if (
         !hasLoaded ||
         pendingProductId.current ||
@@ -179,10 +211,13 @@ export function WishlistProvider({
         return;
       }
 
-      const variant = themivo ? variantId : undefined;
-      const isSaved = variant
-        ? savedVariantIds.has(variant)
-        : productIds.has(productId);
+      const { saved: isSaved, variant } = resolveHeart(
+        productId,
+        variantId,
+        defaultVariantId,
+      );
+      const resolveVariant =
+        perVariant === undefined || (perVariant && !variant);
       if (!themivo) {
         previousProductIds.current = productIds;
         const nextIds = new Set(productIds);
@@ -201,6 +236,7 @@ export function WishlistProvider({
         {
           productId,
           ...(variant && { variantId: variant }),
+          ...(!isSaved && resolveVariant && { resolveVariant: "true" }),
           intent: isSaved ? "remove" : "add",
         },
         { method: "POST", action: apiPath },
@@ -217,8 +253,9 @@ export function WishlistProvider({
       location.pathname,
       location.search,
       locale,
+      perVariant,
       productIds,
-      savedVariantIds,
+      resolveHeart,
       themivo,
     ],
   );
@@ -232,10 +269,12 @@ export function WishlistProvider({
         themivo && (!hiddenProductIds || hiddenProductIds.has(productId)),
       error,
       isLoading: !hasLoaded,
-      isUpdating: (productId, variantId) =>
-        updatingProductId === (variantId ?? productId),
-      isWishlisted: (productId, variantId) =>
-        variantId ? savedVariantIds.has(variantId) : productIds.has(productId),
+      isUpdating: (productId, variantId, defaultVariantId) =>
+        updatingProductId ===
+        (resolveHeart(productId, variantId, defaultVariantId).variant ??
+          productId),
+      isWishlisted: (productId, variantId, defaultVariantId) =>
+        resolveHeart(productId, variantId, defaultVariantId).saved,
       setupRequired,
       toggle,
     }),
@@ -246,7 +285,7 @@ export function WishlistProvider({
       hiddenProductIds,
       productIds,
       savedProductCount,
-      savedVariantIds,
+      resolveHeart,
       setupRequired,
       themivo,
       toggle,
