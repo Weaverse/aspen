@@ -1977,7 +1977,7 @@ test("Wishlist Page list rows size the Move control beside the options button", 
 });
 
 test("Tablet Wishlist Popup switches directly between a row's Move and options menus", async () => {
-  const browser = await chromium.launch();
+  const browser = await chromium.launch({ channel: "chromium" });
   try {
     const page = await browser.newPage({
       viewport: { width: 834, height: 800 },
@@ -2005,16 +2005,32 @@ test("Tablet Wishlist Popup switches directly between a row's Move and options m
       name: "wishlist.deleteSelected",
     });
 
+    // Let the old menu's deferred focus restoration run before checking the new menu.
+    const afterMenuSwitch = () =>
+      page.evaluate(
+        () =>
+          new Promise((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(resolve)),
+          ),
+      );
+
     await move.tap({ timeout: 3000 });
     await expect(saved).toBeVisible();
     await options.tap({ timeout: 2000 });
+    await afterMenuSwitch();
     await expect(deleteItem).toBeVisible();
     await expect(saved).toBeHidden();
     await expect(move).toHaveAttribute("aria-expanded", "false");
     await move.tap({ timeout: 2000 });
+    await afterMenuSwitch();
     await expect(saved).toBeVisible();
     await expect(deleteItem).toBeHidden();
     await expect(options).toHaveAttribute("aria-expanded", "false");
+
+    await popup.getByRole("heading", { name: "My Wishlist" }).tap();
+    await expect(saved).toBeHidden();
+    await expect(move).toHaveAttribute("aria-expanded", "false");
+    await expect(popup).toBeVisible();
   } finally {
     await browser.close();
   }

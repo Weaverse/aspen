@@ -4,7 +4,13 @@ import {
   DotsThreeVerticalIcon,
 } from "@phosphor-icons/react";
 import * as Menu from "@radix-ui/react-dropdown-menu";
-import { type ComponentProps, type ReactNode, useState } from "react";
+import {
+  type ComponentProps,
+  type ReactNode,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { useRouteLoaderData } from "react-router";
 import { Button } from "~/components/button";
 import { TransferCartItem } from "~/components/cart/cart-saved-for-later";
@@ -53,10 +59,13 @@ export function productsWithMultipleWishlistVariants(items: Item[]) {
 }
 export type Destination = { id: string; name: string; count: number };
 type ItemMenuName = "move" | "options";
-type MenuState = Pick<
-  ComponentProps<typeof Menu.Root>,
-  "modal" | "open" | "onOpenChange"
->;
+type MenuState = {
+  root: Pick<
+    ComponentProps<typeof Menu.Root>,
+    "modal" | "open" | "onOpenChange"
+  >;
+  onCloseAutoFocus: ComponentProps<typeof Menu.Content>["onCloseAutoFocus"];
+};
 
 const menuContent =
   "z-(--z-storefront-dialog-priority) max-h-(--radix-dropdown-menu-content-available-height) max-w-(--radix-dropdown-menu-content-available-width) overflow-y-auto rounded-(--radius-md) border border-line bg-background p-6 text-body text-sm";
@@ -109,7 +118,7 @@ function ItemMenu({
 }) {
   const t = useThemivoTranslation();
   return (
-    <Menu.Root {...menuState}>
+    <Menu.Root {...menuState.root}>
       <Menu.Trigger asChild>
         <Button
           variant="outline"
@@ -128,6 +137,7 @@ function ItemMenu({
       </Menu.Trigger>
       <Menu.Portal container={portalContainer}>
         <Menu.Content
+          onCloseAutoFocus={menuState.onCloseAutoFocus}
           align="end"
           sideOffset={8}
           className={cn(menuContent, "flex flex-col gap-3")}
@@ -157,7 +167,7 @@ export function DestinationMenu({
   menuState?: MenuState;
 }) {
   return (
-    <Menu.Root {...menuState}>
+    <Menu.Root {...menuState?.root}>
       <Menu.Trigger asChild>
         <Button
           variant="outline"
@@ -170,6 +180,7 @@ export function DestinationMenu({
       </Menu.Trigger>
       <Menu.Portal container={portalContainer}>
         <Menu.Content
+          onCloseAutoFocus={menuState?.onCloseAutoFocus}
           align="end"
           sideOffset={8}
           className={cn(menuContent, "flex min-w-44 flex-col gap-3")}
@@ -274,6 +285,10 @@ export function WishlistPageItem({
   const t = useThemivoTranslation();
   const appearance = useRouteLoaderData<RootLoader>("root")?.themivoAppearance;
   const [openMenu, setOpenMenu] = useState<ItemMenuName | null>(null);
+  const committedOpenMenu = useRef<ItemMenuName | null>(null);
+  useLayoutEffect(() => {
+    committedOpenMenu.current = openMenu;
+  }, [openMenu]);
   const selecting = selection !== undefined;
   // Forget open menus on entry so Cancel cannot reopen a card's dropdown.
   if (selecting && openMenu !== null) {
@@ -392,12 +407,21 @@ export function WishlistPageItem({
   );
   function itemMenuState(name: ItemMenuName): MenuState {
     return {
-      modal: false,
-      open: openMenu === name,
-      onOpenChange: (open) =>
-        setOpenMenu((current) =>
-          open ? name : current === name ? null : current,
-        ),
+      root: {
+        modal: false,
+        open: openMenu === name,
+        onOpenChange: (open) =>
+          setOpenMenu((current) =>
+            open ? name : current === name ? null : current,
+          ),
+      },
+      onCloseAutoFocus: (event) => {
+        // When switching menus, the old trigger must not take focus from the new menu.
+        const activeMenu = committedOpenMenu.current;
+        if (activeMenu && activeMenu !== name) {
+          event.preventDefault();
+        }
+      },
     };
   }
 
