@@ -20,7 +20,6 @@ import {
   TransferCartItem,
   useSavedCartTransferPending,
 } from "~/components/cart/cart-saved-for-later";
-import { canAddCartLines, useCartStore } from "~/components/cart/store";
 import Link from "~/components/link";
 import { AddToCartButton } from "~/components/product/add-to-cart-button";
 import { useLocale } from "~/hooks/use-locale";
@@ -47,6 +46,8 @@ import {
 } from "./themivo-wishlist-page-item";
 import { ThemivoWishlistPageLayout } from "./themivo-wishlist-page-layout";
 import {
+  wishlistActionSize,
+  wishlistActionText,
   wishlistBodyActionText,
   wishlistControl as control,
   wishlistControlHeight,
@@ -56,8 +57,18 @@ import {
   wishlistSectionHeading as sectionHeading,
   wishlistTextOpticalSize,
 } from "./themivo-wishlist-page-styles";
+import {
+  useWishlistItemOrder,
+  wishlistItemKey as itemKey,
+  type WishlistOrderHistory,
+} from "./use-wishlist-item-order";
 import { useWishlistLayout } from "./use-wishlist-layout";
 import { WishlistEmptyImage } from "./wishlist-empty-image";
+import {
+  useAddableWishlistItems,
+  useWishlistInventoryPolicies,
+  wishlistItemsToCartLines,
+} from "./wishlist-cart-lines";
 import { WishlistLayoutSwitch } from "./wishlist-layout-switch";
 
 type Wishlist = Awaited<ReturnType<typeof loader>>;
@@ -65,12 +76,12 @@ type Item = Wishlist["items"][number];
 
 const wishlistUnderlinedText =
   "font-dm-sans font-normal not-italic underline decoration-solid decoration-auto underline-offset-auto [text-decoration-skip-ink:none] [text-underline-position:from-font]";
-const wishlistVisitLink = `${wishlistUnderlinedText} text-[1rem] leading-[1.6] tracking-[0.01em] text-body`;
-const wishlistSelectionAction = `${wishlistUnderlinedText} p-0 text-[0.875rem] leading-none tracking-[0.02em] text-(--btn-outline-text) uppercase`;
+const wishlistVisitLink = `${wishlistUnderlinedText} font-semibold ${wishlistActionText} tracking-[0.01em] text-body`;
+const wishlistSelectionAction = `${wishlistUnderlinedText} p-0 ${wishlistActionSize} leading-none tracking-[0.02em] text-(--btn-outline-text) uppercase`;
 const wishlistListPageSize = 8;
 const wishlistGridPageRows = 4;
 
-function observePopupToolbarWrap(controls: HTMLDivElement | null) {
+function observeToolbarWrap(controls: HTMLDivElement | null) {
   const toolbar = controls?.parentElement;
   const summary = controls?.previousElementSibling;
   if (!controls || !toolbar || !summary) {
@@ -90,13 +101,13 @@ function observePopupToolbarWrap(controls: HTMLDivElement | null) {
   return () => observer.disconnect();
 }
 
-const itemKey = ({ productId, variantId }: Item) => `${productId}:${variantId}`;
 const savedItemFields = ({ productId, variantId }: Item) => ({
   productId,
   variantId,
 });
 
 type WishlistOverlay = {
+  orderHistory?: WishlistOrderHistory;
   menuContainer: HTMLElement | null;
   mode: "drawer" | "popup";
   navigate: (href: string) => void;
@@ -120,6 +131,7 @@ export function ThemivoWishlistPage({
     list: Wishlist["selected"];
   }>();
   const listTabsRef = useRef<HTMLElement>(null);
+  const orderHistory = useRef<WishlistOrderHistory>(new Map());
   const selectedId = wishlist.selected?.id;
   const overlayMode = overlay?.mode;
   useEffect(() => {
@@ -190,10 +202,11 @@ export function ThemivoWishlistPage({
       ref={listTabsRef}
       aria-label={t("wishlist.lists")}
       className={cn(
-        "flex items-center gap-3",
+        "flex min-w-0 max-w-full items-center gap-3 lg:wishlist-tabs-scroll",
         overlay
-          ? "hidden-scroll mb-9 shrink-0 overflow-x-auto py-0.5"
-          : "order-2 flex-wrap lg:order-1",
+          ? "mb-9 shrink-0 overflow-x-auto py-0.5"
+          : "order-1 mb-2 flex-nowrap overflow-x-auto py-0.5 max-lg:hidden-scroll lg:mb-0",
+        overlay && "max-lg:hidden-scroll",
       )}
     >
       {tabs.map(({ id, name, count, to, active }) => (
@@ -219,9 +232,7 @@ export function ThemivoWishlistPage({
           }}
           className={cn(
             control,
-            overlay
-              ? "shrink-0 whitespace-nowrap"
-              : "max-w-full whitespace-normal",
+            "shrink-0 whitespace-nowrap",
             active && PRIMARY_ACTION_DESKTOP_HOVER,
           )}
         >
@@ -233,7 +244,10 @@ export function ThemivoWishlistPage({
           <Button
             variant="outline"
             animate={false}
-            className={cn(control, overlay && "shrink-0")}
+            className={cn(
+              control,
+              overlay ? "shrink-0" : "shrink-0 whitespace-nowrap",
+            )}
             disabled={overlay?.pending}
             onClick={() => openDialog("create")}
           >
@@ -244,7 +258,10 @@ export function ThemivoWishlistPage({
             href={login}
             className={variants({
               variant: "outline",
-              className: cn(control, overlay && "shrink-0"),
+              className: cn(
+                control,
+                overlay ? "shrink-0" : "shrink-0 whitespace-nowrap",
+              ),
             })}
           >
             {newListLabel}
@@ -281,6 +298,7 @@ export function ThemivoWishlistPage({
       onDialog={openDialog}
       overlay={overlay}
       currentListPath={currentListPath}
+      orderHistory={overlay?.orderHistory ?? orderHistory.current}
     />
   );
   const listDialog = dialog && (
@@ -334,6 +352,7 @@ function WishlistContents({
   onDialog,
   overlay,
   currentListPath,
+  orderHistory,
 }: {
   wishlist: Wishlist;
   tabs: ReactNode;
@@ -341,6 +360,7 @@ function WishlistContents({
   onDialog: (intent: ListDialog) => void;
   overlay?: WishlistOverlay;
   currentListPath: string;
+  orderHistory: WishlistOrderHistory;
 }) {
   const t = useThemivoTranslation();
   const path = usePrefixPathWithLocale("/wishlist");
@@ -394,7 +414,16 @@ function WishlistContents({
       ? wishlistListPageSize
       : gridColumns * wishlistGridPageRows;
   const visibleLimit = visiblePages * visiblePageSize;
-  const visibleItems = usesVisiblePages ? items.slice(0, visibleLimit) : items;
+  useWishlistInventoryPolicies(items);
+  const orderedItems = useWishlistItemOrder(items, {
+    saved: viewingSaved,
+    selecting,
+    history: orderHistory,
+    listKey: viewingSaved ? "saved" : (selected?.id ?? "default"),
+  });
+  const visibleItems = usesVisiblePages
+    ? orderedItems.slice(0, visibleLimit)
+    : orderedItems;
   const productsWithVariants = productsWithMultipleWishlistVariants(items);
   const hasMoreItems = Boolean(cursor) || visibleItems.length < items.length;
   const listId = viewingSaved ? "saved" : selected?.id;
@@ -433,40 +462,26 @@ function WishlistContents({
     });
   }
   const selectedItems = visibleItems.filter((item) => keys.has(itemKey(item)));
-  const cartLines = selectedItems.flatMap((item) =>
-    item.merchandiseId
-      ? [{ merchandiseId: item.merchandiseId, quantity: item.quantity }]
-      : [],
-  );
+  const addableSelection = useAddableWishlistItems(selectedItems, viewingSaved);
+  const cartLines = wishlistItemsToCartLines(addableSelection);
   const itemCount = t(
     count === 1 ? "wishlist.itemCountOne" : "wishlist.itemCount",
     { count },
   );
-  const busy = mutation.state !== "idle" || Boolean(overlay?.pending);
+  const savedTransferPending = useSavedCartTransferPending();
+  const busy =
+    mutation.state !== "idle" ||
+    Boolean(overlay?.pending) ||
+    (viewingSaved && savedTransferPending);
   const canSelectSaved = viewingSaved;
   const hasSelectControl = writable || canSelectSaved;
   const hasBothToolbarControls = hasSelectControl && allowLayoutSwitch;
   const selectLabel = t("wishlist.select");
   const restoreSavedFromFooter = viewingSaved && Boolean(overlay);
-  const savedTransferPending = useSavedCartTransferPending();
-  const purchasableItems = items.filter(
-    (item): item is Item & { merchandiseId: string } =>
-      Boolean(item.merchandiseId),
-  );
-  const allCartLines = purchasableItems.map(({ merchandiseId, quantity }) => ({
-    merchandiseId,
-    quantity,
-  }));
-  const canRestoreAll = useCartStore(
-    (state) => !restoreSavedFromFooter || canAddCartLines(state, allCartLines),
-  );
-  const restoreSelectionDisabled = useCartStore(
-    (state) =>
-      viewingSaved &&
-      (busy ||
-        !selectedItems.length ||
-        cartLines.length !== selectedItems.length ||
-        !canAddCartLines(state, cartLines)),
+  const addableItems = useAddableWishlistItems(items, viewingSaved);
+  const allCartLines = wishlistItemsToCartLines(addableItems);
+  const visibleAddableItems = visibleItems.filter((item) =>
+    addableItems.includes(item),
   );
   const error =
     mutation.data && "error" in mutation.data ? mutation.data.error : undefined;
@@ -476,7 +491,15 @@ function WishlistContents({
       start.current = wishlist.items;
       seenPage.current = page.data;
       setPages([]);
-      setKeys(new Set());
+      if (!wishlist.nextCursor) {
+        const currentKeys = new Set(wishlist.items.map(itemKey));
+        setKeys((previous) => {
+          const remaining = new Set(
+            [...previous].filter((key) => currentKeys.has(key)),
+          );
+          return remaining.size === previous.size ? previous : remaining;
+        });
+      }
       setPageError(undefined);
     } else if (
       page.state === "idle" &&
@@ -491,7 +514,7 @@ function WishlistContents({
         setPages((previous) => [...previous, nextPage]);
       }
     }
-  }, [wishlist.items, page.data, page.state]);
+  }, [wishlist.items, wishlist.nextCursor, page.data, page.state]);
 
   useEffect(() => {
     if (
@@ -570,7 +593,8 @@ function WishlistContents({
     const addAllClassName = cn(
       control,
       wishlistBodyActionText,
-      "min-h-15 w-full px-6! py-0! text-[0.875rem] leading-[1.6]",
+      wishlistActionText,
+      "w-full px-6! py-0!",
     );
     const addAllText = t("wishlist.addAllToBag");
     const addAllLabel = (
@@ -615,8 +639,8 @@ function WishlistContents({
           (restoreSavedFromFooter ? (
             <TransferCartItem
               intent="restore"
-              fields={purchasableItems.map(savedItemFields)}
-              disabled={addAllDisabled || !canRestoreAll}
+              fields={addableItems.map(savedItemFields)}
+              disabled={addAllDisabled}
               onRestored={overlay.onAdded}
               className={addAllContainer}
               buttonVariant="secondary"
@@ -647,7 +671,7 @@ function WishlistContents({
 
   function toolbarControlLayout() {
     if (keepsDrawerControlsTogether()) {
-      return "flex min-w-0 max-w-full flex-[1_0_max-content] justify-between";
+      return "flex min-w-0 max-w-full flex-[1_0_max-content] justify-end data-wrapped:justify-between";
     }
     if (overlay) {
       return cn(
@@ -657,14 +681,15 @@ function WishlistContents({
         overlayMode === "popup" && "md:max-lg:not-data-wrapped:justify-end",
       );
     }
-    return cn(
-      "lg:flex",
-      allowLayoutSwitch || canSelectSaved ? "flex" : "hidden",
-    );
+    if (hasBothToolbarControls) {
+      return "flex max-md:min-w-0 max-md:max-w-full max-md:flex-[1_0_max-content] max-md:justify-end max-md:data-wrapped:justify-between";
+    }
+    return hasSelectControl || allowLayoutSwitch ? "flex" : "hidden";
   }
 
   function renderListSummary() {
     const RenameIcon = overlay ? PencilIcon : PencilSimpleIcon;
+    const actionClass = cn(iconControl, overlay ? "-my-1" : "max-lg:-my-1");
     return (
       <div
         className={cn(
@@ -677,16 +702,13 @@ function WishlistContents({
                   "@max-wishlist-toolbar/wishlist:w-full",
                 overlayMode === "drawer" && selecting && "w-full",
               )
-            : "flex grow flex-wrap items-center justify-between gap-2 lg:block lg:grow-0",
+            : cn(
+                "flex max-w-full flex-col gap-0.5 lg:block",
+                selecting && "max-md:w-full",
+              ),
         )}
       >
-        <div
-          className={
-            overlay
-              ? undefined
-              : "flex min-w-0 flex-wrap items-baseline gap-2 lg:block"
-          }
-        >
+        <div>
           <h2
             className={cn(
               sectionHeading,
@@ -696,15 +718,19 @@ function WishlistContents({
           >
             {name}
           </h2>
-          {!overlay && <span className="text-sm lg:hidden">({itemCount})</span>}
         </div>
-        <div className={cn("flex items-center", !overlay && "gap-1")}>
+        <div
+          className={cn(
+            "flex items-center",
+            !overlay && "max-lg:flex-wrap lg:gap-1",
+          )}
+        >
           <span
             className={cn(
               "text-sm uppercase",
               overlay
-                ? `me-3 font-dm-sans font-normal leading-[1.6] tracking-[0.01em] ${wishlistTextOpticalSize}`
-                : "hidden lg:inline",
+                ? `me-3 font-dm-sans font-normal tracking-[0.01em] ${wishlistTextOpticalSize}`
+                : "max-lg:me-3 max-lg:font-dm-sans max-lg:tracking-[0.01em]",
             )}
           >
             ({itemCount})
@@ -712,40 +738,29 @@ function WishlistContents({
           {canShare && (
             <button
               type="button"
-              className={cn(
-                iconControl,
-                overlay ? "-my-1" : "order-2 lg:order-none",
-              )}
+              className={actionClass}
               aria-label={t("wishlist.share")}
               disabled={overlay?.pending}
               onClick={() => onDialog("share")}
             >
-              <ShareNetworkIcon
-                className={overlay ? "size-4" : "size-5 lg:size-4"}
-              />
+              <ShareNetworkIcon size={16} />
             </button>
           )}
           {canRename && (
             <button
               type="button"
-              className={cn(
-                iconControl,
-                overlay ? "-my-1" : "order-1 lg:order-none",
-              )}
+              className={actionClass}
               aria-label={t("wishlist.rename")}
               disabled={overlay?.pending}
               onClick={() => onDialog("rename")}
             >
-              <RenameIcon className={overlay ? "size-4" : "size-5 lg:size-4"} />
+              <RenameIcon size={16} />
             </button>
           )}
           {owner && !selected.isDefault && (
             <button
               type="button"
-              className={cn(
-                iconControl,
-                overlay ? "-my-1" : "order-3 lg:order-none",
-              )}
+              className={actionClass}
               aria-label={t("wishlist.delete")}
               onClick={() => onDialog("delete")}
             >
@@ -768,13 +783,14 @@ function WishlistContents({
     const mobilePopupSelection = overlayMode === "popup" && selecting;
     const selectionAction = cn(
       wishlistSelectionAction,
-      mobilePopupSelection && "max-md:min-h-13 max-md:px-1",
+      mobilePopupSelection &&
+        "max-md:min-h-(--wishlist-control-size) max-md:px-1",
     );
     return (
       <div
         className={cn(
           "flex flex-wrap items-center justify-between gap-3",
-          overlay ? "order-2" : "order-1 lg:order-2",
+          "order-2",
           mobilePopupSelection && "max-md:gap-y-4",
         )}
       >
@@ -786,14 +802,14 @@ function WishlistContents({
             <div
               className={cn(
                 "flex flex-wrap items-center gap-x-3 gap-y-2",
-                overlay && "min-w-0 gap-y-3",
+                overlay ? "min-w-0 gap-y-3" : "max-md:min-w-0 max-md:gap-y-3",
               )}
             >
               <div
                 className={cn(
                   overlay
                     ? "flex items-center gap-5 @max-wishlist-toolbar/wishlist:w-full"
-                    : "contents",
+                    : "max-md:flex max-md:flex-wrap max-md:items-center max-md:gap-5 md:contents",
                   mobilePopupSelection && "max-md:w-full max-md:gap-3",
                 )}
               >
@@ -801,7 +817,7 @@ function WishlistContents({
                   variant={null}
                   animate={false}
                   className={selectionAction}
-                  disabled={canSelectSaved && savedTransferPending}
+                  disabled={busy}
                   onClick={cancelSelection}
                 >
                   {t("actions.cancel")}
@@ -810,9 +826,7 @@ function WishlistContents({
                   variant={null}
                   animate={false}
                   className={selectionAction}
-                  disabled={
-                    canSelectSaved && (savedTransferPending || !items.length)
-                  }
+                  disabled={busy || !visibleItems.length}
                   onClick={selectAll}
                 >
                   {getSelectAllLabel()}
@@ -821,8 +835,8 @@ function WishlistContents({
               {canSelectSaved ? (
                 <TransferCartItem
                   intent="restore"
-                  fields={selectedItems.map(savedItemFields)}
-                  disabled={restoreSelectionDisabled}
+                  fields={addableSelection.map(savedItemFields)}
+                  disabled={busy || !addableSelection.length}
                   onRestored={() => {
                     cancelSelection();
                     overlay?.onAdded();
@@ -837,11 +851,7 @@ function WishlistContents({
                   <AddToCartButton
                     width="auto"
                     lines={cartLines}
-                    disabled={
-                      busy ||
-                      cartLines.length === 0 ||
-                      cartLines.length !== selectedItems.length
-                    }
+                    disabled={busy || cartLines.length === 0}
                     variant="outline"
                     className={control}
                     cartOpenTiming={overlay ? "manual" : "success"}
@@ -851,7 +861,7 @@ function WishlistContents({
                   </AddToCartButton>
                 )
               )}
-              {!viewingSaved && destinations.length > 0 && (
+              {destinations.length > 0 && (
                 <DestinationMenu
                   portalContainer={overlay?.menuContainer}
                   destinations={destinations}
@@ -861,23 +871,23 @@ function WishlistContents({
                   {t("wishlist.moveTo")} <CaretDownIcon size={14} />
                 </DestinationMenu>
               )}
-              {!viewingSaved && (
-                <Button
-                  variant="outline"
-                  animate={false}
-                  className={control}
-                  disabled={!selectedItems.length || busy}
-                  onClick={() => updateItems("remove-items", selectedItems)}
-                >
-                  {t("wishlist.deleteSelected")}
-                  <TrashIcon size={14} />
-                </Button>
-              )}
+              <Button
+                variant="outline"
+                animate={false}
+                className={control}
+                disabled={!selectedItems.length || busy}
+                onClick={() => updateItems("remove-items", selectedItems)}
+              >
+                {t("wishlist.deleteSelected")}
+                <TrashIcon size={14} />
+              </Button>
             </div>
           ) : (
             <div
               ref={
-                overlayMode === "popup" ? observePopupToolbarWrap : undefined
+                overlayMode === "popup" || hasBothToolbarControls
+                  ? observeToolbarWrap
+                  : undefined
               }
               className={cn("items-center gap-3", toolbarControlLayout())}
             >
@@ -885,12 +895,7 @@ function WishlistContents({
                 <Button
                   variant="outline"
                   animate={false}
-                  className={cn(
-                    control,
-                    "h-13 min-w-0 max-w-40 py-0",
-                    overlay && "font-normal",
-                    !overlay && !canSelectSaved && "hidden lg:inline-flex",
-                  )}
+                  className={cn(control, "min-w-0 max-w-40 font-normal")}
                   disabled={busy || items.length === 0}
                   onClick={() => setSelecting(true)}
                 >
@@ -929,18 +934,18 @@ function WishlistContents({
       {!wishlist.signedIn && (
         <div
           className={cn(
-            "order-3 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-(--radius-sm) bg-(--color-background-subtle) px-6 py-4.5 font-dm-sans text-sm leading-[1.6]",
+            "order-3 flex items-center gap-2 rounded-(--radius-sm) bg-(--color-background-subtle) px-6 py-4.5 font-dm-sans text-sm",
             wishlistTextOpticalSize,
           )}
         >
-          <span className="font-normal tracking-[0.01em]">
+          <span className="min-w-0 font-normal tracking-[0.01em]">
             {t("wishlist.signInNotice")}
           </span>
           <a
             href={login}
             className={cn(
               wishlistUnderlinedText,
-              "font-semibold tracking-[0.02em] decoration-from-font",
+              "shrink-0 whitespace-nowrap font-semibold tracking-[0.02em] decoration-from-font",
             )}
           >
             {t("wishlist.logIn")}
@@ -979,7 +984,7 @@ function WishlistContents({
                 saved={viewingSaved}
                 distinguishVariant={productsWithVariants.has(item.productId)}
                 selection={selecting ? keys.has(itemKey(item)) : undefined}
-                busy={busy || (canSelectSaved && savedTransferPending)}
+                busy={busy}
                 onSelect={() =>
                   setKeys((previous) => {
                     const next = new Set(previous);

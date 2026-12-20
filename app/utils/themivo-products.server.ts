@@ -107,6 +107,13 @@ export async function hydrateThemivoItems(
           variant?.availableForSale && !product.requiresSellingPlan
             ? variant.id
             : null,
+        inventory: variant
+          ? {
+              currentlyNotInStock: variant.currentlyNotInStock,
+              quantityAvailable: variant.quantityAvailable,
+              quantityRule: variant.quantityRule,
+            }
+          : null,
         quantity: savedForLater ? (item.quantity ?? 1) : 1,
       },
     ];
@@ -127,6 +134,9 @@ export const WISHLIST_PRODUCTS = gql(`
         selectedOrFirstAvailableVariant {
           id
           availableForSale
+          currentlyNotInStock
+          quantityAvailable
+          quantityRule { minimum maximum increment }
           price { amount currencyCode }
           compareAtPrice { amount currencyCode }
           selectedOptions { name value }
@@ -135,6 +145,9 @@ export const WISHLIST_PRODUCTS = gql(`
       ... on ProductVariant {
         id
         availableForSale
+        currentlyNotInStock
+        quantityAvailable
+        quantityRule { minimum maximum increment }
         price { amount currencyCode }
         compareAtPrice { amount currencyCode }
         product { id }

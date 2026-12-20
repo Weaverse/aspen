@@ -47,12 +47,14 @@ export function loadCartInventoryPolicies(path: string, ids: string[]) {
 }
 
 export function useCartInventoryPolicy(cart: CartWithOptimistic | null) {
+  useInventoryPoliciesForVariants(
+    cart?.lines.nodes.map((line) => line.merchandise.id) ?? [],
+  );
+}
+
+export function useInventoryPoliciesForVariants(variantIds: string[]) {
   const path = usePrefixPathWithLocale("/api/cart-inventory-policy");
-  const key = [
-    ...new Set(cart?.lines.nodes.map((line) => line.merchandise.id) ?? []),
-  ]
-    .sort()
-    .join(",");
+  const key = [...new Set(variantIds)].sort().join(",");
   useEffect(() => {
     if (!key) {
       return;

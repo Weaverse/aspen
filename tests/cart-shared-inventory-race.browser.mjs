@@ -12,13 +12,14 @@ const bundle = await build({
     resolveDir: root,
     loader: "tsx",
     contents: `
-      import React from "react";
+      import React, {useState} from "react";
       import {createRoot} from "react-dom/client";
       import {createMemoryRouter, RouterProvider, useLoaderData} from "react-router";
+      import {AddToCartButton} from "./app/components/product/add-to-cart-button";
       import {CartForm} from "./app/components/cart/cart-action-form";
       import {CartStoreSync} from "./app/components/cart/cart-sync";
       import {CartLineQuantityAdjust} from "./app/components/cart/cart-line-qty-adjust";
-      import {useCart, useCartStore} from "./app/components/cart/store";
+      import {canAddCartLines, useCart, useCartStore} from "./app/components/cart/store";
       import {buildOptimisticAddCart} from "./app/components/cart/optimistic-cart";
       import {resetCartBaselineForTests} from "./app/components/cart/cart-baseline";
       const input={merchandiseId:"variant-1",quantity:2,selectedVariant:{id:"variant-1",quantityAvailable:5,currentlyNotInStock:false,quantityRule:{minimum:1,maximum:null,increment:1},price:{amount:"10.00",currencyCode:"USD"},product:{id:"product-1",title:"Chair",handle:"chair"},selectedOptions:[]}};
@@ -35,6 +36,38 @@ const bundle = await build({
         const cart=useCart();
         return <><CartStoreSync initialCart={data.cart}/>{cart?.lines.nodes.map(line=><section key={line.id} aria-label={line.id}><CartLineQuantityAdjust line={line}/></section>)}</>;
       }
+      const wishlistLine={merchandiseId:"variant-1",quantity:1};
+      const wishlistCapacityLine={...wishlistLine,selectedVariant:{...input.selectedVariant,quantityRule:{minimum:1,maximum:1,increment:1}}};
+      function WishlistAddFixture(){
+        const [show,setShow]=useState(true);
+        const available=useCartStore(state=>canAddCartLines(state,[wishlistCapacityLine]));
+        return <>
+          <CartStoreSync initialCart={null}/>
+          <button type="button" onClick={()=>setShow(false)}>Hide item</button>
+          {show && <AddToCartButton lines={[wishlistLine]} cartOpenTiming="manual">Add to bag</AddToCartButton>}
+          <output>{available?"Available":"Unavailable"}</output>
+        </>;
+      }
+      window.startWishlistAdd=()=>{
+        resetCartBaselineForTests();
+        const router=createMemoryRouter([
+          {id:"root",path:"/",element:<WishlistAddFixture/>},
+          {path:"/cart",action:async({request})=>{
+            const {inputs}=CartForm.getFormInput(await request.formData());
+            window.addStageToken=inputs.cartStageToken;
+            return new Promise(resolve=>{
+              window.finishWishlistAdd=(success)=> {
+                const cart=buildOptimisticAddCart([{...wishlistCapacityLine,quantity:1}]);
+                cart.id="wishlist-cart";
+                cart.updatedAt="2026-12-17T00:00:00.000Z";
+                resolve(success ? {cart} : {userErrors:[{message:"Unable to add"}]});
+              };
+            });
+          }}
+        ]);
+        window.pendingWishlistAdds=()=>useCartStore.getState().pendingAdds.size;
+        createRoot(document.getElementById("root")).render(<RouterProvider router={router}/>);
+      };
       window.start=()=>{
         resetCartBaselineForTests();
         // Exercise Shopify validation when policy metadata is unavailable.
@@ -188,6 +221,44 @@ test("a retained stock-adjusted fetcher cannot hide fresh intent after another l
     assert.deepEqual(await page.evaluate(() => window.snapshot().pending), {});
     await expect(lineA.locator("output")).toHaveText("3");
     await expect(lineB.locator("output")).toHaveText("1");
+  } finally {
+    await browser.close();
+  }
+});
+
+test("a Wishlist add keeps its cart reservation when the button unmounts", async () => {
+  const browser = await chromium.launch();
+  try {
+    for (const succeeds of [false, true]) {
+      const page = await browser.newPage();
+      await page.setContent('<!doctype html><div id="root"></div>');
+      await page.addScriptTag({ content: bundle.outputFiles[0].text });
+      await page.evaluate(() => window.startWishlistAdd());
+      const status = page.locator("output");
+      await expect(status).toHaveText("Available");
+      await page.getByRole("button", { name: "Add to bag" }).click();
+      await expect
+        .poll(() => page.evaluate(() => window.addStageToken))
+        .toMatch(/^add-/);
+      await expect(status).toHaveText("Unavailable");
+
+      await page.getByRole("button", { name: "Hide item" }).click();
+      await expect(
+        page.getByRole("button", { name: "Add to bag" }),
+      ).toHaveCount(0);
+      await expect(status).toHaveText("Unavailable");
+      expect(await page.evaluate(() => window.pendingWishlistAdds())).toBe(1);
+
+      await page.evaluate(
+        (success) => window.finishWishlistAdd(success),
+        succeeds,
+      );
+      await expect
+        .poll(() => page.evaluate(() => window.pendingWishlistAdds()))
+        .toBe(0);
+      await expect(status).toHaveText(succeeds ? "Unavailable" : "Available");
+      await page.close();
+    }
   } finally {
     await browser.close();
   }

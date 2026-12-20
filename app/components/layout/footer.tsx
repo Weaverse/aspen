@@ -16,7 +16,7 @@ import type React from "react";
 import { useEffect, useState } from "react";
 import type { FetcherWithComponents } from "react-router";
 import { useFetcher } from "react-router";
-import { Link } from "~/components/link";
+import { Link, type LinkProps } from "~/components/link";
 import { AspenWordmark } from "~/components/logo";
 import { Image } from "~/components/shopify-image";
 import { useFooterRichText } from "~/hooks/use-footer-rich-text";
@@ -668,6 +668,18 @@ function Copyright({ html }: { html: string }) {
   );
 }
 
+function FooterMenuLink({
+  to,
+  ...props
+}: Omit<LinkProps, "to"> & { to: string }) {
+  // Shopify's consent script can add _cs to these links before hydration.
+  const shopifyAccountLink =
+    /^https:\/\/shopify\.com\/\d+\/account(?:[/?#]|$)/i.test(to);
+  return (
+    <Link {...props} to={to} suppressHydrationWarning={shopifyAccountLink} />
+  );
+}
+
 function FooterMenu({
   items,
   desktopOnly = false,
@@ -697,13 +709,13 @@ function FooterMenu({
               {["#", "/"].includes(to) ? (
                 <span>{title}</span>
               ) : (
-                <Link to={to}>{title}</Link>
+                <FooterMenuLink to={to}>{title}</FooterMenuLink>
               )}
             </div>
             {subItems?.length ? (
               <div className="mt-3 flex flex-col gap-2">
                 {subItems.map((item) => (
-                  <Link
+                  <FooterMenuLink
                     to={item.to}
                     key={item.id}
                     className="w-fit font-normal !font-normal leading-[inherit] tracking-normal"
@@ -711,7 +723,7 @@ function FooterMenu({
                     <RevealUnderline className="ff-body font-normal [--underline-color:var(--color-footer-text)]">
                       {item.title}
                     </RevealUnderline>
-                  </Link>
+                  </FooterMenuLink>
                 ))}
               </div>
             ) : null}
@@ -763,7 +775,7 @@ function FooterMenu({
                 {["#", "/"].includes(to) ? (
                   <span>{title}</span>
                 ) : (
-                  <Link to={to}>{title}</Link>
+                  <FooterMenuLink to={to}>{title}</FooterMenuLink>
                 )}
               </div>
             )}
@@ -771,13 +783,13 @@ function FooterMenu({
               <Accordion.Content className="overflow-hidden data-[state=closed]:animate-collapse data-[state=open]:animate-expand">
                 <div className="flex flex-col gap-3 pb-5">
                   {subItems.map((item) => (
-                    <Link
+                    <FooterMenuLink
                       to={item.to}
                       key={item.id}
                       className="w-fit font-normal"
                     >
                       {item.title}
-                    </Link>
+                    </FooterMenuLink>
                   ))}
                 </div>
               </Accordion.Content>

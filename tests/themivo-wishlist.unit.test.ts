@@ -58,7 +58,7 @@ function form(values: Record<string, string>) {
   return result;
 }
 
-test("moving wishlist items to Saved for later preserves existing quantities and deletes only confirmed moves", async (t) => {
+test("moving wishlist items to Saved for later uses one atomic move per item and preserves existing quantities", async (t) => {
   const ctx = context("wishlist-page-bulk-move", true);
   const list = { id: "l_saved", kind: "saved_for_later", role: "owner" };
   const entries = ["11", "22", "33"].map((variantId) => ({
@@ -67,6 +67,8 @@ test("moving wishlist items to Saved for later preserves existing quantities and
     variantId,
   }));
   const mutations: unknown[] = [];
+  const savedItems = new Map([["11", 5]]);
+  const remaining = new Set(entries.map(({ variantId }) => variantId));
   t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
     const pathname = new URL(url).pathname;
     if (pathname.endsWith("/rules")) {
@@ -78,20 +80,34 @@ test("moving wishlist items to Saved for later preserves existing quantities and
     if (pathname.endsWith("/lists")) {
       return Response.json({
         lists: [
-          { ...list, items: [{ ...entries[0], listId: list.id, quantity: 5 }] },
+          {
+            ...list,
+            items: [...savedItems].map(([variantId, quantity]) => ({
+              listId: list.id,
+              productId: "632910392",
+              variantId,
+              quantity,
+            })),
+          },
         ],
       });
     }
-    const { listId, variantId, quantity } = JSON.parse(String(init.body)) as {
-      listId: string;
+    const { fromListId, toListId, variantId } = JSON.parse(
+      String(init.body),
+    ) as {
+      fromListId: string;
+      toListId: string;
       variantId: string;
-      quantity?: number;
     };
-    assert.match(pathname, /\/customers\/9001\/items$/);
-    mutations.push([init.method, listId, variantId, quantity]);
+    assert.match(pathname, /\/customers\/9001\/items\/move$/);
+    mutations.push([init.method, fromListId, toListId, variantId]);
     if (variantId === "33") {
       return Response.json({ code: "unavailable" }, { status: 503 });
     }
+    if (!savedItems.has(variantId)) {
+      savedItems.set(variantId, 1);
+    }
+    remaining.delete(variantId);
     return Response.json({ changed: true });
   });
   const move = form({
@@ -112,12 +128,23 @@ test("moving wishlist items to Saved for later preserves existing quantities and
   );
   assert.equal(result.changed, 2);
   assert.ok(result.error);
-  assert.deepEqual(mutations, [
-    ["DELETE", defaultList.id, "11", undefined],
-    ["POST", list.id, "22", 1],
-    ["DELETE", defaultList.id, "22", undefined],
-    ["POST", list.id, "33", 1],
-  ]);
+  assert.deepEqual(
+    [...savedItems],
+    [
+      ["11", 5],
+      ["22", 1],
+    ],
+  );
+  assert.deepEqual([...remaining], ["33"]);
+  assert.deepEqual(
+    mutations,
+    ["11", "22", "33"].map((variantId) => [
+      "POST",
+      defaultList.id,
+      list.id,
+      variantId,
+    ]),
+  );
 });
 
 test("a product-level heart stays active after a round trip through Saved for later", async (t) => {
@@ -544,9 +571,27 @@ test("collaborators can move and remove selected items from all pages of an edit
     },
   );
   for (const intent of ["move-items", "remove-items"]) {
+    const ctx = context("collaborator-bulk-actions", true);
+    // The existing product-level entry resolves to another variant.
+    Object.assign(ctx, {
+      storefront: {
+        graphql: async () => ({
+          data: {
+            nodes: [
+              {
+                id: productId,
+                selectedOrFirstAvailableVariant: {
+                  id: "gid://shopify/ProductVariant/22",
+                },
+              },
+            ],
+          },
+        }),
+      },
+    });
     assert.deepEqual(
       await changeThemivoWishlistPageItems(
-        context("collaborator-bulk-actions", true),
+        ctx,
         form({
           intent,
           listId: shared.id,
@@ -1965,3 +2010,246 @@ for (const scenario of [
     }
   });
 }
+
+for (const direction of ["to-saved", "from-saved", "wishlist", "editor"]) {
+  test(`Move ${direction} leaves the source intact if a differently keyed match disappears`, async (t) => {
+    const ctx = context(`move-alias-${direction}`, true);
+    const fromSaved = direction === "from-saved";
+    const toSaved = direction === "to-saved";
+    const source = {
+      id: "l_source",
+      kind: fromSaved ? "saved_for_later" : "wishlist",
+      role: "owner",
+    };
+    const target = {
+      id: "l_target",
+      kind: toSaved ? "saved_for_later" : "wishlist",
+      role: direction === "editor" ? "editor" : "owner",
+    };
+    const sourceItems = [
+      { listId: source.id, productId: "1", variantId: "" },
+      { listId: source.id, productId: "2", variantId: "22" },
+      { listId: source.id, productId: "3", variantId: "33" },
+      { listId: source.id, productId: "4", variantId: "44" },
+    ];
+    const existing = ["11", "", "", "44"].map((variantId, i) => ({
+      listId: target.id,
+      productId: String(i + 1),
+      variantId,
+      quantity: 5,
+    }));
+    const writes: string[] = [];
+    const lookups: string[][] = [];
+    Object.assign(ctx, {
+      storefront: {
+        graphql: async (
+          _query: unknown,
+          { variables }: { variables: { ids: string[] } },
+        ) => {
+          lookups.push(variables.ids);
+          existing.length = 0;
+          return {
+            data: {
+              nodes: ["11", "22", "34"].map((id, i) => ({
+                id: `gid://shopify/Product/${i + 1}`,
+                selectedOrFirstAvailableVariant: {
+                  id: `gid://shopify/ProductVariant/${id}`,
+                },
+              })),
+            },
+          };
+        },
+      },
+    });
+    t.mock.method(
+      globalThis,
+      "fetch",
+      async (input: string, init: RequestInit) => {
+        const url = new URL(input);
+        if (url.pathname.endsWith("/rules")) {
+          return Response.json({ hideButton: [], hidePrice: [] });
+        }
+        if (url.pathname.endsWith("/wishlist")) {
+          return Response.json({
+            lists: [source, target],
+            items: [
+              ...sourceItems,
+              ...(target.role === "owner" ? existing : []),
+            ],
+          });
+        }
+        if (url.pathname.endsWith("/lists")) {
+          return Response.json({
+            lists: [
+              { ...source, items: sourceItems },
+              { ...target, items: existing },
+            ],
+          });
+        }
+        if (url.pathname.endsWith("/lists/l_target/items")) {
+          return Response.json(
+            url.searchParams.has("cursor")
+              ? { items: existing, nextCursor: null }
+              : { items: [], nextCursor: "next" },
+          );
+        }
+        const body = JSON.parse(String(init.body)) as Record<string, string>;
+        writes.push(
+          [
+            init.method,
+            url.pathname.split("/").pop(),
+            body.listId ?? body.fromListId,
+            body.productId,
+            body.variantId ?? "",
+          ].join(":"),
+        );
+        return Response.json({ changed: true });
+      },
+    );
+    const move = form({
+      intent: "move-items",
+      listId: fromSaved ? "saved" : source.id,
+      toListId: toSaved ? "saved" : target.id,
+    });
+    for (const item of sourceItems) {
+      move.append(
+        "item",
+        `gid://shopify/Product/${item.productId}:${
+          item.variantId ? `gid://shopify/ProductVariant/${item.variantId}` : ""
+        }`,
+      );
+    }
+    assert.deepEqual(await changeThemivoWishlistPageItems(ctx, move, "Saved"), {
+      changed: 0,
+      error: "wishlist.moveVariantConflict",
+    });
+    assert.deepEqual(writes, []);
+    assert.equal(lookups.length, 1);
+    assert.deepEqual(
+      lookups[0].sort(),
+      ["1", "2", "3"].map((id) => `gid://shopify/Product/${id}`),
+    );
+  });
+}
+
+for (const resolved of [true, false]) {
+  test(`bulk move of two aliases into an empty list (resolved: ${resolved})`, async (t) => {
+    const ctx = context(`move-bulk-alias-${resolved}`, true);
+    const destination = { ...defaultList, id: "l_new", isDefault: false };
+    const variantId = "gid://shopify/ProductVariant/11";
+    const writes: string[] = [];
+    Object.assign(ctx, {
+      storefront: {
+        graphql: async () => ({
+          data: {
+            nodes: [
+              resolved
+                ? {
+                    id: productId,
+                    selectedOrFirstAvailableVariant: { id: variantId },
+                  }
+                : null,
+            ],
+          },
+        }),
+      },
+    });
+    t.mock.method(
+      globalThis,
+      "fetch",
+      async (url: string, init: RequestInit) => {
+        if (url.endsWith("/rules")) {
+          return Response.json({ hideButton: [], hidePrice: [] });
+        }
+        if (url.endsWith("/wishlist")) {
+          return Response.json({
+            lists: [defaultList, destination],
+            items: [
+              snapshot.items[0],
+              { ...snapshot.items[0], variantId: "11" },
+            ],
+          });
+        }
+        writes.push(init.method ?? "");
+        return Response.json({ changed: true });
+      },
+    );
+    const move = form({
+      intent: "move-items",
+      listId: defaultList.id,
+      toListId: destination.id,
+      item: `${productId}:`,
+    });
+    move.append("item", `${productId}:${variantId}`);
+    const result = await changeThemivoWishlistPageItems(ctx, move, undefined);
+    assert.deepEqual(
+      result,
+      resolved
+        ? { changed: 1, error: "wishlist.moveVariantConflict" }
+        : { changed: 0, error: "errors.wishlistUnavailable" },
+    );
+    assert.deepEqual(writes, resolved ? ["POST"] : []);
+  });
+}
+
+test("Saved for later bulk delete is limited to the selected entries in the owned saved list", async (t) => {
+  const ctx = context("saved-bulk-delete", true);
+  const saved = { id: "l_saved", kind: "saved_for_later", role: "owner" };
+  const selected = [
+    { listId: saved.id, productId: "632910392", variantId: "", quantity: 2 },
+    { listId: saved.id, productId: "632910392", variantId: "11", quantity: 3 },
+  ];
+  const writes: unknown[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    if (url.endsWith("/rules")) {
+      return Response.json({ hideButton: [], hidePrice: [] });
+    }
+    if (url.endsWith("/wishlist")) {
+      return Response.json({
+        lists: [defaultList, saved],
+        items: snapshot.items,
+      });
+    }
+    if (url.endsWith("/lists")) {
+      return Response.json({
+        lists: [
+          {
+            ...saved,
+            items: [...selected, { ...selected[0], variantId: "33" }],
+          },
+        ],
+      });
+    }
+    assert.match(url, /\/customers\/9001\/items$/);
+    assert.equal(init.method, "DELETE");
+    writes.push(JSON.parse(String(init.body)));
+    return Response.json({ changed: true });
+  });
+  const request = form({
+    intent: "remove-items",
+    listId: "saved",
+    item: `${productId}:`,
+  });
+  request.append("item", `${productId}:gid://shopify/ProductVariant/11`);
+  request.append("item", `${productId}:gid://shopify/ProductVariant/99`);
+  await assert.rejects(
+    changeThemivoWishlistPageItems(ctx, request, "Saved"),
+    (error) => error instanceof ThemivoError && error.status === 404,
+  );
+  assert.deepEqual(writes, []);
+  request.delete("item");
+  request.append("item", `${productId}:`);
+  request.append("item", `${productId}:gid://shopify/ProductVariant/11`);
+  assert.deepEqual(
+    await changeThemivoWishlistPageItems(ctx, request, "Saved"),
+    { changed: 2 },
+  );
+  assert.deepEqual(
+    writes,
+    selected.map(({ listId, productId: pid, variantId }) => ({
+      listId,
+      productId: pid,
+      variantId,
+    })),
+  );
+});

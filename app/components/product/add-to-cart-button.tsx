@@ -233,15 +233,6 @@ function AddToCartAnalytics({
       pendingToken.current = null;
     }
   }, [fetcher.state, pendingToken, submitted, onSettled]);
-  // Read the latest token when the owner unmounts.
-  useEffect(
-    () => () => {
-      if (pendingToken.current) {
-        useCartStore.getState().clearPendingAdd(pendingToken.current);
-      }
-    },
-    [pendingToken],
-  );
   const fetcherData = fetcher.data;
   const handledData = useRef<unknown>(null);
 

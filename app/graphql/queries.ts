@@ -53,6 +53,7 @@ export const PRODUCT_QUERY =
     ) {
       ...ProductVariant
     }
+    wishlistDefaultVariant: selectedOrFirstAvailableVariant { id }
     adjacentVariants(selectedOptions: $selectedOptions) {
       ...ProductVariant
     }
