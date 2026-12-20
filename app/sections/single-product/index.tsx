@@ -229,6 +229,7 @@ const SingleProductContent = forwardRef<HTMLElement, SingleProductProps>(
     const formWishlist = showWishlist && !wishlistOnImage && (
       <ProductWishlistButton
         productId={product.id}
+        defaultVariantId={product.wishlistDefaultVariant?.id}
         variantId={currentVariant?.id}
         productTitle={product.title}
         useAspenAppearance={wishlistBelowCart && useAspenAppearance}
@@ -285,6 +286,7 @@ const SingleProductContent = forwardRef<HTMLElement, SingleProductProps>(
               {wishlistOnImage && (
                 <ProductWishlistButton
                   productId={product.id}
+                  defaultVariantId={product.wishlistDefaultVariant?.id}
                   variantId={currentVariant?.id}
                   productTitle={product.title}
                   onImage

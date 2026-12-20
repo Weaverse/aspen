@@ -391,6 +391,36 @@ test("Add to Cart reserves pending additions and groups duplicate variants in a 
   assert.equal(canAddCartLines(useCartStore.getState(), [input]), false);
 });
 
+test("cart capacity reserves adds without optimistic display data", () => {
+  const item = createInput();
+  assert.ok(item.selectedVariant);
+  item.selectedVariant.quantityAvailable = 2;
+  const bareLine = { merchandiseId: variantId, quantity: 1 };
+  useCartStore.setState({ inventoryPolicies: new Map([[variantId, "DENY"]]) });
+
+  const token = useCartStore.getState().stagePendingAdd([bareLine]);
+  assert.ok(token);
+  assert.equal(canAddCartLines(useCartStore.getState(), [item]), true);
+  assert.equal(canAddCartLines(useCartStore.getState(), [item, item]), false);
+  useCartStore.getState().clearPendingAdd(token);
+  assert.equal(canAddCartLines(useCartStore.getState(), [item, item]), true);
+
+  const cart = createCart(1, "2026-11-03T10:00:00.000Z");
+  const [line] = cart.lines.nodes;
+  line.merchandise.quantityAvailable = 2;
+  useCartStore.setState({ serverCart: cart });
+  assert.equal(
+    canAdjustLineQuantity(useCartStore.getState(), line.id, 1),
+    true,
+  );
+  useCartStore.getState().stagePendingAdd([bareLine]);
+  assert.equal(
+    canAdjustLineQuantity(useCartStore.getState(), line.id, 1),
+    false,
+  );
+  assert.equal(canAddCartLines(useCartStore.getState(), [item]), false);
+});
+
 test("Add to Cart preserves backorders, unknown inventory and failed policy lookups", () => {
   const cart = createCart(1, "2026-11-03T10:00:00.000Z");
   cart.lines.nodes[0].merchandise.quantityAvailable = 1;
@@ -994,4 +1024,41 @@ test("prunes only staged adds whose fetcher has completed", () => {
   ] as Parameters<typeof pruneCompletedPendingAdds>[1]);
 
   assert.deepEqual([...active.keys()], ["add-2"]);
+});
+
+test("Wishlist checks the minimum and increment on the resulting cart line", () => {
+  const input = {
+    ...createInput(1),
+    wishlistAction: "add" as const,
+  };
+  const rule = { minimum: 2, maximum: 10, increment: 2 };
+  Object.assign(input.selectedVariant ?? {}, { quantityRule: rule });
+  const state = () => useCartStore.getState();
+  assert.equal(canAddCartLines(state(), [input]), false);
+  assert.equal(canAddCartLines(state(), [{ ...input, quantity: 3 }]), false);
+  assert.equal(canAddCartLines(state(), [{ ...input, quantity: 2 }]), true);
+
+  const cart = createCart(4, "2026-11-03T10:00:00.000Z");
+  cart.lines.nodes[0].merchandise.quantityRule = rule;
+  useCartStore.setState({ serverCart: cart });
+  assert.equal(canAddCartLines(state(), [input]), false);
+  assert.equal(canAddCartLines(state(), [{ ...input, quantity: 2 }]), true);
+  // An independently tracked restore of three cannot borrow the existing unit
+  // to meet the increment, even when both lines use the same variant.
+  const regular = createCart(1, "2026-11-03T10:01:00.000Z");
+  regular.lines.nodes[0].merchandise.quantityRule = rule;
+  useCartStore.setState({ serverCart: regular });
+  assert.equal(canAddCartLines(state(), [{ ...input, quantity: 3 }]), true);
+  assert.equal(
+    canAddCartLines(state(), [
+      { ...input, quantity: 3, wishlistAction: "restore" },
+    ]),
+    false,
+  );
+  assert.equal(
+    canAddCartLines(state(), [
+      { ...input, quantity: 2, wishlistAction: "restore" },
+    ]),
+    true,
+  );
 });

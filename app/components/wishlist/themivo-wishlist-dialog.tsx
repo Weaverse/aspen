@@ -1,4 +1,4 @@
-import { XIcon } from "@phosphor-icons/react";
+import { CircleNotchIcon, XIcon } from "@phosphor-icons/react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { AnimatePresence } from "framer-motion";
 import {
@@ -18,6 +18,7 @@ import { usePrefixPathWithLocale } from "~/hooks/use-prefix-path-with-locale";
 import { useQuickViewScrollbar } from "~/hooks/use-quick-view-scrollbar";
 import { useThemivoTranslation } from "~/hooks/use-themivo-translation";
 import type { loader } from "~/routes/($locale).wishlist";
+import type { WishlistOrderHistory } from "./use-wishlist-item-order";
 import { ThemivoWishlistPage } from "./themivo-wishlist-page";
 import {
   WISHLIST_POPUP_FRAME_CLASS,
@@ -39,6 +40,7 @@ export function ThemivoWishlistDialog({
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const openCartAfterExit = useRef(false);
+  const orderHistory = useRef<WishlistOrderHistory>(new Map());
   const closeLabel = t(
     "wishlist.dialogClose",
     undefined,
@@ -90,7 +92,11 @@ export function ThemivoWishlistDialog({
           onExitComplete={handleExit}
         >
           <DrawerPanel title={t("wishlist.title")} closeLabel={closeLabel}>
-            <WishlistDialogContent mode="drawer" onAdded={openCart} />
+            <WishlistDialogContent
+              mode="drawer"
+              onAdded={openCart}
+              orderHistory={orderHistory.current}
+            />
           </DrawerPanel>
         </AnimatedDrawer>
       ) : (
@@ -100,7 +106,11 @@ export function ThemivoWishlistDialog({
           closeLabel={closeLabel}
           onCloseAutoFocus={handleCloseFocus}
         >
-          <WishlistDialogContent mode="popup" onAdded={openCart} />
+          <WishlistDialogContent
+            mode="popup"
+            onAdded={openCart}
+            orderHistory={orderHistory.current}
+          />
         </WishlistPopup>
       )}
     </Dialog.Root>
@@ -165,9 +175,11 @@ function WishlistPopup({
 function WishlistDialogContent({
   onAdded,
   mode,
+  orderHistory,
 }: {
   onAdded: () => void;
   mode: "drawer" | "popup";
+  orderHistory: WishlistOrderHistory;
 }) {
   const t = useThemivoTranslation();
   const [menuContainer, setMenuContainer] = useState<HTMLElement | null>(null);
@@ -199,11 +211,18 @@ function WishlistDialogContent({
             onAdded,
             pending: state !== "idle",
             menuContainer,
+            orderHistory,
           }}
         />
       ) : (
-        <output className="text-sm">
-          {t("wishlist.dialogLoading", undefined, "system.loading")}
+        <output className="flex flex-1 items-center justify-center text-sm">
+          <CircleNotchIcon
+            aria-hidden="true"
+            className="size-6 animate-spin motion-reduce:animate-none"
+          />
+          <span className="sr-only">
+            {t("wishlist.dialogLoading", undefined, "system.loading")}
+          </span>
         </output>
       )}
     </div>

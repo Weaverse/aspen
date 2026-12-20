@@ -154,6 +154,7 @@ function QuickShopContent({
   const formWishlist = showWishlist && !wishlistOnImage && (
     <ProductWishlistButton
       productId={product.id}
+      defaultVariantId={product.wishlistDefaultVariant?.id}
       variantId={selectedVariant?.id}
       productTitle={product.title}
       compact={!wishlistBelowCart}
@@ -197,6 +198,7 @@ function QuickShopContent({
         {wishlistOnImage && (
           <ProductWishlistButton
             productId={product.id}
+            defaultVariantId={product.wishlistDefaultVariant?.id}
             variantId={selectedVariant?.id}
             productTitle={product.title}
             onImage

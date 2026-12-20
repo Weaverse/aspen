@@ -212,6 +212,7 @@ export function ProductCard({
           <ProductCardWishlistButton
             aspenAppearance={aspenWishlistAppearance}
             productId={product.id}
+            defaultVariantId={firstVariant?.id}
             variantId={activeVariant?.id}
             productTitle={product.title}
             className="top-[13px]"

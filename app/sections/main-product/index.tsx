@@ -235,6 +235,7 @@ const ProductInformation = forwardRef<
     const formWishlist = showWishlist && !wishlistOnImage && (
       <ProductWishlistButton
         productId={product.id}
+        defaultVariantId={product.wishlistDefaultVariant?.id}
         variantId={selectedVariant.id}
         productTitle={title}
         useAspenAppearance={wishlistBelowCart && useAspenAppearance}
@@ -264,6 +265,7 @@ const ProductInformation = forwardRef<
             {wishlistOnImage && (
               <ProductWishlistButton
                 productId={product.id}
+                defaultVariantId={product.wishlistDefaultVariant?.id}
                 variantId={selectedVariant?.id}
                 productTitle={title}
                 className={clsx("absolute z-20", imagePosition)}

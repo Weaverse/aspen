@@ -42,9 +42,6 @@ function syncFetcherResponse(fetcher: Fetcher<unknown>) {
     recordCompletedCartAdd(fetcher.formData);
   }
   const token = fetcher.formData?.get("cartStageToken");
-  if (typeof token === "string" && response) {
-    useCartStore.getState().clearPendingAdd(token);
-  }
   const cart = response?.cart;
   if (!hasCartResponseErrors(response) && cart?.id && cart.lines) {
     recordCartMutation(cart);
@@ -52,6 +49,10 @@ function syncFetcherResponse(fetcher: Fetcher<unknown>) {
     if (getTimestampMs(cart.updatedAt) >= getTimestampMs(current?.updatedAt)) {
       useCartStore.setState({ serverCart: cart, isResolved: true });
     }
+  }
+
+  if (typeof token === "string" && response) {
+    useCartStore.getState().clearPendingAdd(token);
   }
 
   if (formInput?.action !== CartForm.ACTIONS.LinesUpdate) {
@@ -85,6 +86,25 @@ export function useCartFetcherSync(fetcher: Fetcher<unknown>) {
   }
 }
 
+// Keep the router's result available if a reorder or closed drawer removes the
+// submitting button before the action settles.
+function CartAddResult({
+  token,
+  fetcherKey,
+}: {
+  token: string;
+  fetcherKey: string;
+}) {
+  const fetcher = useFetcher({ key: fetcherKey });
+  useCartFetcherSync(fetcher);
+  useEffect(() => {
+    if (fetcher.state === "idle") {
+      useCartStore.getState().clearPendingAdd(token);
+    }
+  }, [fetcher.state, token]);
+  return null;
+}
+
 /**
  * Owns cart mutation synchronization and per-line quantity queues for the
  * lifetime of the application. Closing a drawer or removing a row therefore
@@ -110,6 +130,19 @@ export function CartStoreSync({
   );
   const lineRemovalGroups = useCartStore((state) => state.lineRemovalGroups);
   const processedResponses = useRef(new WeakSet<object>());
+  const addFetcherKeys = useRef(new Map<string, string>());
+  const pendingAdds = useCartStore((state) => state.pendingAdds);
+  for (const token of addFetcherKeys.current.keys()) {
+    if (!pendingAdds.has(token)) {
+      addFetcherKeys.current.delete(token);
+    }
+  }
+  for (const fetcher of fetchers) {
+    const token = fetcher.formData?.get("cartStageToken");
+    if (typeof token === "string" && pendingAdds.has(token)) {
+      addFetcherKeys.current.set(token, fetcher.key);
+    }
+  }
 
   for (const fetcher of fetchers) {
     const response = fetcher.data;
@@ -175,6 +208,9 @@ export function CartStoreSync({
   );
   return (
     <>
+      {[...addFetcherKeys.current].map(([token, fetcherKey]) => (
+        <CartAddResult key={token} token={token} fetcherKey={fetcherKey} />
+      ))}
       {[...activeLineIds].map((lineId) => (
         <CartLineQuantityMutation key={lineId} lineId={lineId} />
       ))}

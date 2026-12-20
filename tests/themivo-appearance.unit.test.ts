@@ -271,3 +271,57 @@ test("signed-in adds and existing guest removals do not depend on config availab
   assert.deepEqual(removed.data.productIds, []);
   assert.equal(writes, 2);
 });
+
+for (const perVariant of [true, false]) {
+  test(`heart with missing page settings resolves perVariant=${perVariant} before writing`, async (t) => {
+    const f = fixture(true);
+    const productId = "gid://shopify/Product/123";
+    const writes: unknown[] = [];
+    Object.assign(f.context.storefront, {
+      graphql: async () => ({ data: { node: { product: { id: productId } } } }),
+    });
+    t.mock.method(globalThis, "fetch", async (url, init) => {
+      if (String(url).includes("/config")) {
+        return Response.json({ config: { productButton: { perVariant } } });
+      }
+      writes.push(JSON.parse(String(init?.body)));
+      return Response.json({ state: { lists: [], items: [] } });
+    });
+    const request = heartRequest();
+    const form = await request.formData();
+    form.set("variantId", "gid://shopify/ProductVariant/456");
+    form.set("resolveVariant", "true");
+    const response = await action({
+      request: new Request(request.url, {
+        method: "POST",
+        headers: { Origin: "https://aspen.test" },
+        body: form,
+      }),
+      context: f.context,
+      params: {},
+    } as Parameters<typeof action>[0]);
+    assert.equal(response.init?.status, 200);
+    assert.deepEqual(writes, [
+      perVariant
+        ? { productId: "123", variantId: "456" }
+        : { productId: "123" },
+    ]);
+    await f.flush();
+  });
+}
+
+test("guest cannot add a product-only duplicate when the shop saves variants", async (t) => {
+  const f = fixture();
+  t.mock.method(globalThis, "fetch", async (url) => {
+    assert.match(String(url), /\/config/);
+    return Response.json({ config: { productButton: { perVariant: true } } });
+  });
+  const response = await action({
+    request: heartRequest(),
+    context: f.context,
+    params: {},
+  } as Parameters<typeof action>[0]);
+  assert.equal(response.init?.status, 400);
+  assert.equal(f.session.size, 0);
+  await f.flush();
+});

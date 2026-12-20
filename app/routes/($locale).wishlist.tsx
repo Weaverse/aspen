@@ -167,8 +167,9 @@ export async function action({ request, context }: ActionFunctionArgs) {
     ) {
       let savedListName: string | undefined;
       if (
-        form.get("intent") === "move-items" &&
-        (form.get("toListId") === "saved" || form.get("listId") === "saved")
+        form.get("listId") === "saved" ||
+        (form.get("intent") === "move-items" &&
+          form.get("toListId") === "saved")
       ) {
         const appearance = await readThemivoAppearance(
           context.env.PUBLIC_STORE_DOMAIN,
