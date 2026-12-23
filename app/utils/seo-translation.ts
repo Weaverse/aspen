@@ -39,8 +39,7 @@ export function getMetaTranslator(matches: Match[]) {
   };
 }
 
-// Only explicit seo.* markers authored by the theme are translated. Merchant
-// product/article titles and descriptions pass through unchanged.
+// Resolve the theme's seo.* keys while preserving descriptions marked as literal.
 export function localizedSeoMeta(matches: Match[], ...configs: SeoConfig[]) {
   const t = getMetaTranslator(matches);
   const resolve = (value: unknown): unknown => {
@@ -66,7 +65,17 @@ export function localizedSeoMeta(matches: Match[], ...configs: SeoConfig[]) {
     | undefined;
   return getSeoMeta(
     { siteName: root?.seo?.siteName },
-    ...configs.map((config) => resolve(config) as SeoConfig),
+    ...configs.map(
+      ({ descriptionIsLiteral, ...config }) =>
+        Object.fromEntries(
+          Object.entries(config).map(([key, value]) => [
+            key,
+            descriptionIsLiteral && key === "description"
+              ? value
+              : resolve(value),
+          ]),
+        ) as SeoConfig,
+    ),
   );
 }
 

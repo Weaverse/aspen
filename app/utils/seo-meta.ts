@@ -51,6 +51,8 @@ export interface SeoConfig {
     | Partial<SeoMedia>
     | (Partial<SeoMedia> | Maybe<string>)[];
   description?: Maybe<string>;
+  /** Preserve externally supplied descriptions even if they match a locale key. */
+  descriptionIsLiteral?: boolean;
   siteName?: Maybe<string>;
   ogType?: "website" | "article" | "product";
   /** Canonical URL (query string and trailing slash are stripped). */
