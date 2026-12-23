@@ -1060,8 +1060,6 @@
   "seo": {
     "home": "Home",
     "homePage": "Home page",
-    "titleTemplate": "%s | Weaverse Hydrogen Demo Store",
-    "homeDescription": "The best Shopify Hydrogen Theme Customizer",
     "collections": "Collections",
     "collectionsTemplate": "%s | Collections",
     "collectionsDescription": "All hydrogen collections",

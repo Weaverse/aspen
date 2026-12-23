@@ -138,7 +138,7 @@ export async function loader(args: LoaderFunctionArgs) {
 }
 
 export const meta = ({ data, matches }: MetaArgs<typeof loader>) => {
-  return localizedSeoMeta(matches, data?.seo as SeoConfig);
+  return localizedSeoMeta(matches, data?.seo as SeoConfig | undefined);
 };
 
 function App() {
