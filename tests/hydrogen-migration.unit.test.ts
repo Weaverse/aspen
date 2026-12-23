@@ -18,11 +18,13 @@ import { getLegacyBrowseRedirect } from "../app/utils/collection-browse";
 import { getPaginationVariables } from "../app/utils/pagination";
 import { routeTemplates } from "../app/utils/route-templates";
 import type { ProductQuery } from "../app/graphql/storefront-types";
+import { meta as rootMeta } from "../app/root";
 import routes from "../app/routes";
 import * as customRoute from "../app/routes/($locale).$";
 import { getSeoMeta } from "../app/utils/seo-meta";
 import {
   localizedSeoMeta,
+  localizedSeoMetaFromMatches,
   withWeaverseSeo,
 } from "../app/utils/seo-translation";
 import { seoPayload } from "../app/utils/seo.server";
@@ -315,6 +317,100 @@ test("Markdown waits for Hydrogen to redirect a variant ID before rendering the 
   assert.match(body, /^- Variant: Moss$/m);
   assert.match(body, /^- Price: 249\.00 EUR$/m);
   assert.match(body, /^- Availability: Out of stock$/m);
+});
+
+test("root meta handles missing loader data on a 404", () => {
+  const pathname = "/zz-zz";
+  const params = { locale: "zz-zz" };
+  const metaArgs = {
+    data: undefined,
+    loaderData: undefined,
+    error: new Response(null, { status: 404 }),
+    location: { pathname, search: "", hash: "", key: "default", state: null },
+    params,
+    matches: [
+      {
+        id: "root",
+        pathname: "/",
+        params,
+        data: undefined,
+        loaderData: undefined,
+        meta: [],
+      },
+    ],
+  };
+
+  assert.deepEqual(rootMeta(metaArgs), []);
+
+  assert.deepEqual(localizedSeoMeta([], null, undefined), []);
+});
+
+test("homepage SEO uses the store description and preserves the title", () => {
+  const url = "https://store.example/";
+  const longDescription = "A".repeat(160);
+  const cases = [
+    {
+      description: "Furniture & objets pour la maison",
+      expected: "Furniture & objets pour la maison",
+    },
+    { description: longDescription, expected: `${"A".repeat(152)}...` },
+    { description: "", expected: null },
+    { description: null, expected: null },
+    { description: " \n\t", expected: null },
+    {
+      description: "seo.home",
+      expected: "seo.home",
+      translatedTitle: "Accueil",
+    },
+  ];
+
+  for (const { description, expected, translatedTitle } of cases) {
+    const shop = {
+      id: "gid://shopify/Shop/1",
+      name: "Merchant",
+      description,
+      primaryDomain: { url: new URL(url).origin },
+      brand: null,
+    };
+    const rootMatch = {
+      id: "root",
+      data: {
+        seo: seoPayload.root({ shop, url }),
+        weaverseTheme: translatedTitle
+          ? { merchantOverrides: { seo: { home: translatedTitle } } }
+          : undefined,
+      },
+    };
+    const tags = localizedSeoMetaFromMatches([
+      rootMatch,
+      { id: "homepage", data: { seo: seoPayload.home({ shop }) } },
+    ]);
+
+    assert.deepEqual(
+      tags.filter((tag) => "title" in tag),
+      [{ title: `${translatedTitle ?? "Home"} | Merchant` }],
+    );
+    const expectedDescriptions =
+      expected === null
+        ? []
+        : [
+            { name: "description", content: expected },
+            { property: "og:description", content: expected },
+            { property: "twitter:description", content: expected },
+          ];
+    for (const meta of [tags, localizedSeoMetaFromMatches([rootMatch])]) {
+      assert.deepEqual(
+        meta.filter(
+          (tag) =>
+            ("name" in tag && tag.name === "description") ||
+            ("property" in tag &&
+              (tag.property === "og:description" ||
+                tag.property === "twitter:description")),
+        ),
+        expectedDescriptions,
+      );
+    }
+  }
 });
 
 test("organization publishes only the localized store-wide refund policy link", () => {

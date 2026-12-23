@@ -18,6 +18,10 @@ import type { ProductSeoVariantsQuery } from "~/graphql/queries";
 import { getLocaleSegment } from "~/utils/locale";
 import type { SeoConfig } from "~/utils/seo-meta";
 
+function shopDescription(description: ShopFragment["description"] | undefined) {
+  return description?.trim() ? truncate(description) : "";
+}
+
 function root({
   shop,
   refundPolicyHandle,
@@ -34,7 +38,8 @@ function root({
     title: shop?.name,
     siteName: shop?.name,
     titleTemplate: shop?.name ? `%s | ${shop.name}` : "%s",
-    description: truncate(shop?.description ?? ""),
+    description: shopDescription(shop?.description),
+    descriptionIsLiteral: true,
     handle: "@weaverse",
     url,
     robots: {
@@ -71,11 +76,16 @@ function root({
   };
 }
 
-function home({ shop }: { shop?: Pick<ShopFragment, "name"> }): SeoConfig {
+function home({
+  shop,
+}: {
+  shop?: Pick<ShopFragment, "name" | "description">;
+}): SeoConfig {
   return {
     title: "seo.home",
     titleTemplate: shop?.name ? `%s | ${shop.name}` : "%s",
-    description: "seo.homeDescription",
+    description: shopDescription(shop?.description),
+    descriptionIsLiteral: true,
     robots: {
       noIndex: false,
       noFollow: false,
