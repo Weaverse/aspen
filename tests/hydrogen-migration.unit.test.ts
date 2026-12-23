@@ -18,6 +18,7 @@ import { getLegacyBrowseRedirect } from "../app/utils/collection-browse";
 import { getPaginationVariables } from "../app/utils/pagination";
 import { routeTemplates } from "../app/utils/route-templates";
 import type { ProductQuery } from "../app/graphql/storefront-types";
+import { meta as rootMeta } from "../app/root";
 import routes from "../app/routes";
 import * as customRoute from "../app/routes/($locale).$";
 import { getSeoMeta } from "../app/utils/seo-meta";
@@ -316,6 +317,32 @@ test("Markdown waits for Hydrogen to redirect a variant ID before rendering the 
   assert.match(body, /^- Variant: Moss$/m);
   assert.match(body, /^- Price: 249\.00 EUR$/m);
   assert.match(body, /^- Availability: Out of stock$/m);
+});
+
+test("root meta handles missing loader data on a 404", () => {
+  const pathname = "/zz-zz";
+  const params = { locale: "zz-zz" };
+  const metaArgs = {
+    data: undefined,
+    loaderData: undefined,
+    error: new Response(null, { status: 404 }),
+    location: { pathname, search: "", hash: "", key: "default", state: null },
+    params,
+    matches: [
+      {
+        id: "root",
+        pathname: "/",
+        params,
+        data: undefined,
+        loaderData: undefined,
+        meta: [],
+      },
+    ],
+  };
+
+  assert.deepEqual(rootMeta(metaArgs), []);
+
+  assert.deepEqual(localizedSeoMeta([], null, undefined), []);
 });
 
 test("homepage SEO uses the store description and preserves the title", () => {

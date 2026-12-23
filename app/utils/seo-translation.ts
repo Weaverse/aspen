@@ -40,7 +40,10 @@ export function getMetaTranslator(matches: Match[]) {
 }
 
 // Resolve the theme's seo.* keys while preserving descriptions marked as literal.
-export function localizedSeoMeta(matches: Match[], ...configs: SeoConfig[]) {
+export function localizedSeoMeta(
+  matches: Match[],
+  ...configs: (SeoConfig | null | undefined)[]
+) {
   const t = getMetaTranslator(matches);
   const resolve = (value: unknown): unknown => {
     if (typeof value === "string" && value.startsWith("seo.")) {
@@ -65,26 +68,28 @@ export function localizedSeoMeta(matches: Match[], ...configs: SeoConfig[]) {
     | undefined;
   return getSeoMeta(
     { siteName: root?.seo?.siteName },
-    ...configs.map(
-      ({ descriptionIsLiteral, ...config }) =>
-        Object.fromEntries(
-          Object.entries(config).map(([key, value]) => [
-            key,
-            descriptionIsLiteral && key === "description"
-              ? value
-              : resolve(value),
-          ]),
-        ) as SeoConfig,
-    ),
+    ...configs
+      .filter((config) => config != null)
+      .map(
+        ({ descriptionIsLiteral, ...config }) =>
+          Object.fromEntries(
+            Object.entries(config).map(([key, value]) => [
+              key,
+              descriptionIsLiteral && key === "description"
+                ? value
+                : resolve(value),
+            ]),
+          ) as SeoConfig,
+      ),
   );
 }
 
 export function localizedSeoMetaFromMatches(matches: Match[]) {
   return localizedSeoMeta(
     matches,
-    ...matches
-      .map((match) => (match.data as { seo?: SeoConfig } | undefined)?.seo)
-      .filter((seo): seo is SeoConfig => Boolean(seo)),
+    ...matches.map(
+      (match) => (match.data as { seo?: SeoConfig } | undefined)?.seo,
+    ),
   );
 }
 
