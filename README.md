@@ -35,7 +35,7 @@ _Aspen is a sophisticated Shopify theme crafted specifically for home furniture 
 
 ## Deployment
 
-- [Deploy to Shopify Oxygen](https://weaverse.io/docs/deployment/oxygen)
+- [Deploy to Shopify Oxygen](https://weaverse.io/docs/guides/deployment/oxygen)
 - [Deploy to Vercel](https://wvse.cc/deploy-pilot-to-vercel)
 
 ## Getting started
@@ -353,7 +353,7 @@ npm run typecheck    # Validate TypeScript and GraphQL documents
 
 ## License
 
-This project is provided under the [MIT License](LICENSE).
+This project is provided under the [MIT License](LICENSE.md).
 
 ---
 
