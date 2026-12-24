@@ -383,6 +383,8 @@ export const BLOG_QUERY =
 export const schema: WeaverseComponentSchema = {
   type: "articles-list",
   title: "Articles",
+  previewImage:
+    "https://cdn.shopify.com/s/files/1/0969/1650/4944/files/aspen-articles-list.v1.webp?v=1798079424",
   settings: [
     {
       group: "Layout",

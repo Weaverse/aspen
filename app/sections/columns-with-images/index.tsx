@@ -21,6 +21,8 @@ export default ColumnsWithImages;
 export const schema = createSchema({
   type: "columns-with-images",
   title: "Columns with images",
+  previewImage:
+    "https://cdn.shopify.com/s/files/1/0969/1650/4944/files/aspen-columns-with-images.v1.webp?v=1798079425",
   settings: sectionSettings,
   childTypes: [
     "columns-with-images--items",

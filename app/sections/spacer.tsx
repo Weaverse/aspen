@@ -49,6 +49,8 @@ export default Spacer;
 export const schema = createSchema({
   type: "spacer",
   title: "Spacer",
+  previewImage:
+    "https://cdn.shopify.com/s/files/1/0969/1650/4944/files/aspen-spacer.v1.webp?v=1798079424",
   settings: [
     {
       group: "Spacer",

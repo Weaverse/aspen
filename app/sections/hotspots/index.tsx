@@ -65,6 +65,8 @@ export default Hotspots;
 export const schema = createSchema({
   type: "hotspots",
   title: "Hotspots",
+  previewImage:
+    "https://cdn.shopify.com/s/files/1/0969/1650/4944/files/aspen-hotspots.v1.webp?v=1798079424",
   childTypes: ["hotspots-container", "hotspots-content"],
   settings: [
     {

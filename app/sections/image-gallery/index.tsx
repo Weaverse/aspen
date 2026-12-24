@@ -21,6 +21,8 @@ export default ImageGallery;
 export const schema = createSchema({
   type: "image-gallery",
   title: "Image gallery",
+  previewImage:
+    "https://cdn.shopify.com/s/files/1/0969/1650/4944/files/aspen-image-gallery.v1.webp?v=1798079425",
   childTypes: ["subheading", "heading", "paragraph", "image-gallery--items"],
   settings: sectionSettings,
   presets: {

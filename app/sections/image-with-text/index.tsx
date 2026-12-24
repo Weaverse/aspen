@@ -128,6 +128,8 @@ export default ImageWithText;
 export const schema = createSchema({
   type: "image-with-text",
   title: "Image with text",
+  previewImage:
+    "https://cdn.shopify.com/s/files/1/0969/1650/4944/files/aspen-image-with-text.v1.webp?v=1798079425",
   settings: [
     {
       group: "Layout",

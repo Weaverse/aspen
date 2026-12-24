@@ -464,6 +464,8 @@ export const loader = async (
 export const schema = createSchema({
   type: "single-product",
   title: "Featured Product",
+  previewImage:
+    "https://cdn.shopify.com/s/files/1/0969/1650/4944/files/aspen-single-product.v1.webp?v=1798079424",
   settings: [
     {
       group: "Layout",
