@@ -70,6 +70,8 @@ export default Newsletter;
 export const schema = createSchema({
   type: "newsletter",
   title: "Newsletter",
+  previewImage:
+    "https://cdn.shopify.com/s/files/1/0969/1650/4944/files/aspen-newsletter.v1.webp?v=1798079424",
   settings: [
     {
       group: "Layout",

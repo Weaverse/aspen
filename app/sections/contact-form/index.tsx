@@ -196,6 +196,8 @@ export default ContactForm;
 export const schema = createSchema({
   type: "contact-form",
   title: "Contact form",
+  previewImage:
+    "https://cdn.shopify.com/s/files/1/0969/1650/4944/files/aspen-contact-form.v1.webp?v=1798079424",
   settings: [
     {
       group: "Content",

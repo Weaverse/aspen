@@ -98,6 +98,8 @@ export default ContactStores;
 export const schema = createSchema({
   type: "contact-stores",
   title: "Contact — stores and form",
+  previewImage:
+    "https://cdn.shopify.com/s/files/1/0969/1650/4944/files/aspen-contact-stores.v1.webp?v=1798079424",
   childTypes: ["contact-store"],
   settings: [
     {

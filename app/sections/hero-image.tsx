@@ -98,6 +98,8 @@ export default HeroImage;
 export const schema = createSchema({
   type: "hero-image",
   title: "Hero image",
+  previewImage:
+    "https://cdn.shopify.com/s/files/1/0969/1650/4944/files/aspen-hero-image.v1.webp?v=1798079424",
   settings: [
     {
       group: "Layout",
