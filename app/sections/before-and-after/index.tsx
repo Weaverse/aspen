@@ -67,6 +67,8 @@ export default BeforeAndAfter;
 export let schema: WeaverseComponentSchema = {
   type: "before-and-after",
   title: "Before & after",
+  previewImage:
+    "https://cdn.shopify.com/s/files/1/0969/1650/4944/files/aspen-before-and-after.v1.webp?v=1798079424",
   // toolbar: ['general-settings', ['duplicate', 'delete']],
   settings: [
     {

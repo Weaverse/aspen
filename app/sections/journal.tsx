@@ -430,6 +430,8 @@ export default Journal;
 export const schema = createSchema({
   type: "journal",
   title: "Journal",
+  previewImage:
+    "https://cdn.shopify.com/s/files/1/0969/1650/4944/files/aspen-journal.v1.webp?v=1798079424",
   limit: 1,
   enabled: ({ page }) => page.type === "BLOG",
   settings: [

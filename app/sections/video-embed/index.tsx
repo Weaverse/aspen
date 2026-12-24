@@ -25,6 +25,8 @@ export default VideoEmbed;
 export const schema = createSchema({
   type: "video-embed",
   title: "Video embed",
+  previewImage:
+    "https://cdn.shopify.com/s/files/1/0969/1650/4944/files/aspen-video-embed.v1.webp?v=1798079425",
   childTypes: ["video-embed-content", "video-embed--item"],
   settings: [
     {

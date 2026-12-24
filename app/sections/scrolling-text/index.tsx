@@ -210,6 +210,8 @@ export default ScrollingText;
 export let schema: WeaverseComponentSchema = {
   type: "scrolling-text",
   title: "Scrolling Text",
+  previewImage:
+    "https://cdn.shopify.com/s/files/1/0969/1650/4944/files/aspen-scrolling-text.v1.webp?v=1798079424",
   childTypes: ["scrolling-text--item"],
   settings: [
     {

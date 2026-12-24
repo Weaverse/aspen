@@ -142,6 +142,8 @@ export default FeaturedProducts;
 export const schema = createSchema({
   type: "featured-products",
   title: "Featured products",
+  previewImage:
+    "https://cdn.shopify.com/s/files/1/0969/1650/4944/files/aspen-featured-products.v1.webp?v=1798079425",
   childTypes: ["featured-products-items", "featured-content-products"],
   settings: [
     {
