@@ -872,13 +872,15 @@ test("Shared Wishlist uses the Aspen cards and Grid/List control without list mu
   }
 });
 
-test("Wishlist, Saved for later and Shared Wishlist keep the same page padding when empty", async () => {
+test("Wishlist Page and Shared Wishlist keep their responsive spacing when empty or populated", async () => {
   const browser = await chromium.launch();
   try {
-    for (const { width, sidePadding } of [
-      { width: 430, sidePadding: 16 },
-      { width: 834, sidePadding: 32 },
-      { width: 1728, sidePadding: 40 },
+    for (const { width, sidePadding, topPadding } of [
+      { width: 430, sidePadding: 16, topPadding: 40 },
+      { width: 834, sidePadding: 32, topPadding: 40 },
+      { width: 1032, sidePadding: 32, topPadding: 40 },
+      { width: 1033, sidePadding: 40, topPadding: 80 },
+      { width: 1728, sidePadding: 40, topPadding: 80 },
     ]) {
       const page = await browser.newPage({ viewport: { width, height: 900 } });
       await page.setContent(`<style>${css}</style><div id="root"></div>`);
@@ -897,7 +899,7 @@ test("Wishlist, Saved for later and Shared Wishlist keep the same page padding w
                 window.renderSharedWishlist({}, { empty: isEmpty });
               } else {
                 window.renderWishlist(
-                  {},
+                  { saveForLater: true },
                   { empty: isEmpty, viewingSaved: surface === "saved" },
                 );
               }
@@ -907,9 +909,21 @@ test("Wishlist, Saved for later and Shared Wishlist keep the same page padding w
           await expect(container.locator("li")).toHaveCount(empty ? 0 : 1);
           await expect(container).toHaveCSS(
             "padding",
-            `80px ${sidePadding}px 120px`,
+            `${view === "shared" ? 80 : topPadding}px ${sidePadding}px 120px`,
           );
           await expect(container).toHaveCSS("max-width", "1280px");
+          if (view !== "shared") {
+            const description = await container
+              .locator("header > p")
+              .boundingBox();
+            const tabs = await container
+              .getByRole("navigation", { name: "wishlist.lists" })
+              .boundingBox();
+            assert.ok(description && tabs);
+            expect(tabs.y - (description.y + description.height)).toBeCloseTo(
+              48,
+            );
+          }
           const heading = await container
             .getByRole("heading", { level: 1 })
             .boundingBox();
@@ -1829,7 +1843,7 @@ test("Wishlist Page switches between responsive Grid and horizontal List cards",
   }
 });
 
-test("Wishlist Page purchase and Move labels fit at narrow widths", async () => {
+test("Wishlist Page Grid switches to the bag icon when the purchase label cannot fit", async () => {
   const browser = await chromium.launch();
   try {
     const page = await browser.newPage();
@@ -1863,15 +1877,19 @@ test("Wishlist Page purchase and Move labels fit at narrow widths", async () => 
         for (const name of names) {
           const button = row.getByRole("button", { name, exact: true });
           await expect(button).toHaveCSS("height", "54px");
-          const fits = await button
-            .locator("span")
-            .first()
-            .evaluate(
-              (label) =>
-                label.scrollWidth <= label.clientWidth &&
-                label.clientHeight <= 28,
+          const label = button.locator("span").first();
+          if (layout === "grid" && width <= 360) {
+            await expect(label).toHaveClass("sr-only");
+            await expect(button.locator("svg")).toBeVisible();
+          } else {
+            await expect(label).not.toHaveClass(/sr-only/);
+            const fits = await label.evaluate(
+              (element) =>
+                element.scrollWidth <= element.clientWidth &&
+                element.clientHeight <= 28,
             );
-          assert.ok(fits, `${name} should fit in ${layout} at ${width}px`);
+            assert.ok(fits, `${name} should fit in ${layout} at ${width}px`);
+          }
         }
         if (layout === "list") {
           await expect(row.locator(":scope > div").first()).toHaveCSS(
@@ -2241,7 +2259,7 @@ test("Wishlist purchase labels follow the selected Appearance in Page, Popup and
   }
 });
 
-test("Mobile overlay grids center the bag icon and preserve the translated purchase label", async () => {
+test("Compact Wishlist grids center the bag icon and preserve the translated purchase label", async () => {
   const browser = await chromium.launch();
   try {
     for (const mode of ["page", "popup", "drawer"]) {
@@ -2272,54 +2290,45 @@ test("Mobile overlay grids center the bag icon and preserve the translated purch
       const actions = page
         .getByRole("button", { name: "wishlist.listOptions" })
         .first();
-      const label = bag.getByText("Añadir al carrito");
-      await expect(label).toHaveCSS("text-overflow", "ellipsis");
-      await expect(label).toHaveCSS(
-        "white-space",
-        mode === "page" ? "normal" : "nowrap",
-      );
+      const label = bag.locator("span[title]");
       await expect(label).toHaveAttribute("title", "Añadir al carrito");
       const icon = bag.locator("svg");
       await expect(icon).toBeVisible();
       await expect(bag).toHaveCSS("height", "54px");
       await expect(actions).toHaveCSS("height", "54px");
+
+      for (const width of [390, 320]) {
+        await page.setViewportSize({ width, height: 900 });
+        await expect(label).toHaveCSS("position", "absolute");
+        await expect(icon).toHaveCSS("width", "14px");
+        await expect(icon).toHaveCSS("height", "14px");
+        const offset = await bag.evaluate((button) => {
+          const bounds = button.getBoundingClientRect();
+          const iconBounds = button
+            .querySelector("svg")
+            .getBoundingClientRect();
+          return [
+            iconBounds.x + iconBounds.width / 2 - (bounds.x + bounds.width / 2),
+            iconBounds.y +
+              iconBounds.height / 2 -
+              (bounds.y + bounds.height / 2),
+          ];
+        });
+        expect(offset[0]).toBeCloseTo(0, 0);
+        expect(offset[1]).toBeCloseTo(0, 0);
+      }
+
+      await page.setViewportSize({
+        width: mode === "page" ? 1440 : 834,
+        height: 900,
+      });
+      await expect(label).toHaveCSS("position", "static");
       if (mode === "page") {
         await expect
           .poll(() =>
             label.evaluate((node) => node.scrollWidth <= node.clientWidth),
           )
           .toBe(true);
-        await page.setViewportSize({ width: 1440, height: 900 });
-        await expect
-          .poll(() =>
-            label.evaluate((node) => node.scrollWidth <= node.clientWidth),
-          )
-          .toBe(true);
-      } else {
-        for (const width of [390, 320]) {
-          await page.setViewportSize({ width, height: 900 });
-          await expect(label).toHaveCSS("position", "absolute");
-          await expect(icon).toHaveCSS("width", "14px");
-          await expect(icon).toHaveCSS("height", "14px");
-          const offset = await bag.evaluate((button) => {
-            const bounds = button.getBoundingClientRect();
-            const iconBounds = button
-              .querySelector("svg")
-              .getBoundingClientRect();
-            return [
-              iconBounds.x +
-                iconBounds.width / 2 -
-                (bounds.x + bounds.width / 2),
-              iconBounds.y +
-                iconBounds.height / 2 -
-                (bounds.y + bounds.height / 2),
-            ];
-          });
-          expect(offset[0]).toBeCloseTo(0, 0);
-          expect(offset[1]).toBeCloseTo(0, 0);
-        }
-        await page.setViewportSize({ width: 834, height: 900 });
-        await expect(label).toHaveCSS("position", "static");
       }
       await page.close();
     }
@@ -2692,25 +2701,22 @@ test("Wishlist overlays keep their tabs and responsive lists usable without leav
   const browser = await chromium.launch();
   try {
     for (const mode of ["popup", "drawer"]) {
-      const { selectAllLabel, visibleItems, thumbToken } = {
+      const { selectAllLabel, visibleItems } = {
         popup: {
           selectAllLabel: "Select loaded items",
           visibleItems: 8,
-          thumbToken: "--color-text-light",
         },
         drawer: {
           selectAllLabel: "wishlist.selectAll",
           visibleItems: 18,
-          thumbToken: "--color-text-subtle",
         },
       }[mode];
       for (const width of [390, 834, 1440]) {
         const page = await browser.newPage({
           viewport: { width, height: 800 },
         });
-        const hoverColor = "rgb(151, 151, 151)";
         await page.setContent(
-          `<style>${css}:root{--color-background:white;--page-padding:32px;--body-base-size:14px;${thumbToken}:${hoverColor}}</style><div id="root"></div>`,
+          `<style>${css}:root{--color-background:white;--page-padding:32px;--body-base-size:14px}</style><div id="root"></div>`,
         );
         await page.addScriptTag({ content: bundle.outputFiles[0].text });
         await page.evaluate(
@@ -2727,35 +2733,7 @@ test("Wishlist overlays keep their tabs and responsive lists usable without leav
           name: "wishlist.lists",
         });
         await expect(listTabs).toHaveCSS("overflow-x", "auto");
-        await expect(listTabs).toHaveCSS(
-          "scrollbar-width",
-          width === 1440 ? "auto" : "none",
-        );
-        if (mode === "drawer" && width === 1440) {
-          const thumbColor = () =>
-            listTabs.evaluate((node) => {
-              const style = getComputedStyle(node, "::-webkit-scrollbar-thumb");
-              return style.backgroundColor;
-            });
-          await page.mouse.move(0, 0);
-          await expect.poll(thumbColor).toBe("rgba(0, 0, 0, 0)");
-          await expect(listTabs).toHaveCSS("transition-duration", "0.2s");
-          await listTabs.hover();
-          await expect.poll(thumbColor).toBe(hoverColor);
-          await page.mouse.move(0, 0);
-          await expect.poll(thumbColor).toBe("rgba(0, 0, 0, 0)");
-          expect(
-            await listTabs.evaluate(
-              (node) => node.scrollWidth > node.clientWidth,
-            ),
-          ).toBe(true);
-          await listTabs.evaluate((node) => {
-            node.scrollLeft = node.scrollWidth;
-          });
-          expect(
-            await listTabs.evaluate((node) => node.scrollLeft),
-          ).toBeGreaterThan(0);
-        }
+        await expect(listTabs).toHaveCSS("scrollbar-width", "none");
         const grid = dialog.getByRole("list");
         const columns = () =>
           grid.evaluate(
@@ -2962,10 +2940,10 @@ test("Wishlist overlays keep their tabs and responsive lists usable without leav
   }
 });
 
-test("Wishlist Page and Popup keep tabs above the toolbar and scroll overflowing lists", async () => {
+test("Wishlist tabs stay accessible by drag and keyboard without a scrollbar", async () => {
   const browser = await chromium.launch();
   try {
-    for (const mode of ["page", "popup"]) {
+    for (const mode of ["page", "popup", "drawer"]) {
       for (const width of [390, 834, 1440]) {
         const page = await browser.newPage({
           viewport: { width, height: 900 },
@@ -2984,27 +2962,68 @@ test("Wishlist Page and Popup keep tabs above the toolbar and scroll overflowing
             window.renderOverlay(mode, { extraLists });
           }
         }, mode);
-        if (mode === "popup") {
+        if (mode !== "page") {
           await page.getByRole("button", { name: "Open wishlist" }).click();
         }
         const tabs = page.getByRole("navigation", { name: "wishlist.lists" });
         await expect(tabs).toBeVisible();
-        if (mode === "page" || width === 1440) {
-          await expect(tabs).toHaveCSS("flex-wrap", "nowrap");
-          await expect(tabs).toHaveCSS("overflow-x", "auto");
-          if (width === 1440)
-            await expect(tabs).toHaveCSS("transition-duration", "0.2s");
+        await expect(tabs).toHaveCSS("flex-wrap", "nowrap");
+        await expect(tabs).toHaveCSS("overflow-x", "auto");
+        await expect(tabs).toHaveCSS("scrollbar-width", "none");
+        if (width === 1440) {
+          if (mode === "drawer") {
+            const surface = page
+              .getByRole("dialog")
+              .locator(":scope > div")
+              .first();
+            await expect(surface).toHaveCSS("transform", "none");
+          }
+          const scroll = () => tabs.evaluate((node) => node.scrollLeft);
+          const firstTab = tabs.getByRole("link").first();
+          await firstTab.hover();
+          const rail = await tabs.boundingBox();
+          const first = await firstTab.boundingBox();
+          assert.ok(rail && first);
           expect(
             await tabs.evaluate((node) => node.scrollWidth > node.clientWidth),
           ).toBe(true);
-          await tabs.evaluate((node) => {
-            node.scrollLeft = node.scrollWidth;
-          });
+          const startX = Math.min(
+            first.x + first.width - 8,
+            rail.x + rail.width - 8,
+          );
+          const endX = rail.x + 6;
+          const y = first.y + first.height / 2;
+          const initialUrl = page.url();
+          const beforeDrag = await scroll();
+          await page.mouse.move(startX, y);
           expect(
-            await tabs.evaluate((node) => node.scrollLeft),
-          ).toBeGreaterThan(0);
-        } else {
+            await firstTab.evaluate(
+              (node, point) =>
+                node.contains(document.elementFromPoint(point.x, point.y)),
+              { x: startX, y },
+            ),
+          ).toBe(true);
+          await page.mouse.down();
+          await page.mouse.move(endX, y, { steps: 8 });
+          await page.mouse.up();
+          await expect.poll(scroll).toBeGreaterThan(beforeDrag);
+          await expect(firstTab).toHaveAttribute("aria-current", "page");
+          expect(page.url()).toBe(initialUrl);
           await expect(tabs).toHaveCSS("scrollbar-width", "none");
+
+          const beforeFocus = await scroll();
+          const last = tabs.getByRole("button", { name: "wishlist.newList" });
+          await last.focus();
+          await expect(last).toBeFocused();
+          await expect.poll(scroll).toBeGreaterThan(beforeFocus);
+          await last.press("Enter");
+          const newListDialog = page.getByRole("dialog", {
+            name: "wishlist.newList",
+            exact: true,
+          });
+          await expect(newListDialog).toBeVisible();
+          await page.keyboard.press("Escape");
+          await expect(newListDialog).toBeHidden();
         }
         if (mode === "page") {
           const heading = page.getByRole("heading", {
