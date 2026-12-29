@@ -537,6 +537,8 @@ function formatMoneyForBadge(
 export const schema = createSchema({
   type: "order-details",
   title: "Order details",
+  previewImage:
+    "https://cdn.shopify.com/s/files/1/0969/1650/4944/files/aspen-order-details.v1.webp?v=1798452867",
   limit: 1,
   enabled: ({ page }) => page.type === "CUSTOM" && page.handle === "order",
   settings: [
