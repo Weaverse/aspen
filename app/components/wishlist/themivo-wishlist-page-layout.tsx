@@ -1,12 +1,15 @@
 import type { ReactNode } from "react";
+import { cn } from "~/utils/cn";
 
 export function ThemivoWishlistPageLayout({
   title,
   description,
+  compactTopPadding = false,
   children,
 }: {
   title: string;
   description?: string;
+  compactTopPadding?: boolean;
   children: ReactNode;
 }) {
   return (
@@ -14,7 +17,12 @@ export function ThemivoWishlistPageLayout({
       className="bg-background text-body"
       aria-labelledby="wishlist-title"
     >
-      <div className="mx-auto flex max-w-7xl flex-col gap-12 px-4 pt-20 pb-30 md:px-8 lg:px-10">
+      <div
+        className={cn(
+          "mx-auto flex max-w-7xl flex-col gap-12 px-4 pb-30 md:px-8 lg:px-10",
+          compactTopPadding ? "pt-10 lg:pt-20" : "pt-20",
+        )}
+      >
         <header className="flex flex-col gap-3">
           <h1
             id="wishlist-title"

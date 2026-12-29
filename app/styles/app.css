@@ -540,52 +540,6 @@
   }
 }
 
-@property --wishlist-scroll-thumb {
-  syntax: "<color>";
-  inherits: true;
-  initial-value: transparent;
-}
-
-@utility wishlist-tabs-scroll {
-  --wishlist-scroll-thumb: transparent;
-  transition: --wishlist-scroll-thumb 200ms ease;
-  scrollbar-width: thin;
-  scrollbar-color: var(--wishlist-scroll-thumb) transparent;
-
-  &:hover,
-  &:focus-within {
-    --wishlist-scroll-thumb: var(--color-text-light, var(--color-text-subtle));
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    transition: none;
-  }
-
-  @supports selector(::-webkit-scrollbar) {
-    scrollbar-width: auto;
-    scrollbar-color: auto;
-
-    &:hover,
-    &:focus-within {
-      scrollbar-color: auto;
-    }
-  }
-
-  &::-webkit-scrollbar {
-    display: block;
-    height: 8px;
-  }
-
-  &::-webkit-scrollbar-track {
-    background: transparent;
-  }
-
-  &::-webkit-scrollbar-thumb {
-    border-radius: 999px;
-    background: var(--wishlist-scroll-thumb);
-  }
-}
-
 @utility strike {
   position: relative;
   &::before {

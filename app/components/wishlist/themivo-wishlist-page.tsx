@@ -9,7 +9,15 @@ import {
   TrashIcon,
 } from "@phosphor-icons/react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import {
+  type DragEvent,
+  type MouseEvent,
+  type PointerEvent,
+  type ReactNode,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { useFetcher, useRouteLoaderData } from "react-router";
 import {
   Button,
@@ -101,6 +109,85 @@ function observeToolbarWrap(controls: HTMLDivElement | null) {
   return () => observer.disconnect();
 }
 
+function useWishlistTabDrag() {
+  const gesture = useRef<{
+    pointerId: number;
+    startX: number;
+    startScroll: number;
+    dragging: boolean;
+  } | null>(null);
+  const suppressClick = useRef(false);
+
+  function finish(event: PointerEvent<HTMLElement>) {
+    if (gesture.current?.pointerId === event.pointerId) {
+      gesture.current = null;
+      event.currentTarget.removeAttribute("data-dragging");
+    }
+  }
+
+  return {
+    onPointerDown(event: PointerEvent<HTMLElement>) {
+      const tabs = event.currentTarget;
+      suppressClick.current = false;
+      if (
+        event.pointerType !== "mouse" ||
+        event.button !== 0 ||
+        event.altKey ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.shiftKey ||
+        tabs.scrollWidth <= tabs.clientWidth
+      ) {
+        return;
+      }
+
+      gesture.current = {
+        pointerId: event.pointerId,
+        startX: event.clientX,
+        startScroll: tabs.scrollLeft,
+        dragging: false,
+      };
+    },
+    onPointerMove(event: PointerEvent<HTMLElement>) {
+      const drag = gesture.current;
+      if (!drag || drag.pointerId !== event.pointerId) {
+        return;
+      }
+
+      const delta = event.clientX - drag.startX;
+      const tabs = event.currentTarget;
+      if (!drag.dragging) {
+        if (Math.abs(delta) < 6) {
+          return;
+        }
+        drag.dragging = true;
+        suppressClick.current = true;
+        tabs.setPointerCapture(event.pointerId);
+        tabs.setAttribute("data-dragging", "");
+      }
+      tabs.scrollLeft = drag.startScroll - delta;
+    },
+    onPointerLeave(event: PointerEvent<HTMLElement>) {
+      if (!gesture.current?.dragging) {
+        finish(event);
+      }
+    },
+    onPointerUp: finish,
+    onPointerCancel: finish,
+    onLostPointerCapture: finish,
+    onDragStart(event: DragEvent<HTMLElement>) {
+      event.preventDefault();
+    },
+    onClickCapture(event: MouseEvent<HTMLElement>) {
+      if (suppressClick.current && event.detail > 0) {
+        suppressClick.current = false;
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    },
+  };
+}
+
 const savedItemFields = ({ productId, variantId }: Item) => ({
   productId,
   variantId,
@@ -131,6 +218,7 @@ export function ThemivoWishlistPage({
     list: Wishlist["selected"];
   }>();
   const listTabsRef = useRef<HTMLElement>(null);
+  const listTabDrag = useWishlistTabDrag();
   const orderHistory = useRef<WishlistOrderHistory>(new Map());
   const selectedId = wishlist.selected?.id;
   const overlayMode = overlay?.mode;
@@ -201,12 +289,10 @@ export function ThemivoWishlistPage({
     <nav
       ref={listTabsRef}
       aria-label={t("wishlist.lists")}
+      {...listTabDrag}
       className={cn(
-        "flex min-w-0 max-w-full items-center gap-3 lg:wishlist-tabs-scroll",
-        overlay
-          ? "mb-9 shrink-0 overflow-x-auto py-0.5"
-          : "order-1 mb-2 flex-nowrap overflow-x-auto py-0.5 max-lg:hidden-scroll lg:mb-0",
-        overlay && "max-lg:hidden-scroll",
+        "hidden-scroll flex min-w-0 max-w-full items-center gap-3 overflow-x-auto py-0.5 select-none data-[dragging]:cursor-grabbing data-[dragging]:[&>*]:cursor-grabbing!",
+        overlay ? "mb-9 shrink-0" : "order-1 mb-2 flex-nowrap lg:mb-0",
       )}
     >
       {tabs.map(({ id, name, count, to, active }) => (
@@ -233,7 +319,8 @@ export function ThemivoWishlistPage({
           className={cn(
             control,
             "shrink-0 whitespace-nowrap",
-            active && PRIMARY_ACTION_DESKTOP_HOVER,
+            active &&
+              "hover:bg-(--btn-primary-bg) hover:text-(--btn-primary-text)",
           )}
         >
           {name} ({count})
@@ -330,6 +417,7 @@ export function ThemivoWishlistPage({
       <ThemivoWishlistPageLayout
         title={t("wishlist.title")}
         description={t("wishlist.pageDescription")}
+        compactTopPadding
       >
         {contents}
       </ThemivoWishlistPageLayout>
@@ -970,7 +1058,11 @@ function WishlistContents({
                       overlayMode === "popup" &&
                         "md:grid-cols-3 lg:grid-cols-4",
                     )
-                : cn(wishlistPageItems, wishlistPageColumns[layout]),
+                : cn(
+                    wishlistPageItems,
+                    wishlistPageColumns[layout],
+                    layout === "list" && "lg:gap-x-9",
+                  ),
             )}
           >
             {visibleItems.map((item) => (
