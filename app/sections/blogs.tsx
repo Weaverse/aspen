@@ -245,6 +245,8 @@ export default Blogs;
 export const schema = createSchema({
   type: "blogs",
   title: "Blogs",
+  previewImage:
+    "https://cdn.shopify.com/s/files/1/0969/1650/4944/files/aspen-blogs.v1.webp?v=1798452867",
   limit: 1,
   enabledOn: {
     pages: ["BLOG"],

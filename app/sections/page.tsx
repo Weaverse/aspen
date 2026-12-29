@@ -40,6 +40,8 @@ export default Page;
 export const schema = createSchema({
   type: "page",
   title: "Page",
+  previewImage:
+    "https://cdn.shopify.com/s/files/1/0969/1650/4944/files/aspen-page.v1.webp?v=1798452868",
   limit: 1,
   enabledOn: {
     pages: ["PAGE"],

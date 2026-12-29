@@ -18,6 +18,8 @@ export default JudgemeReviewSection;
 export const schema = createSchema({
   type: "judgeme-reviews",
   title: "Judgeme Reviews",
+  previewImage:
+    "https://cdn.shopify.com/s/files/1/0969/1650/4944/files/aspen-judgeme-reviews.v1.webp?v=1798452868",
   enabledOn: {
     pages: ["PRODUCT"],
   },
