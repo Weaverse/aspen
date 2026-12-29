@@ -55,7 +55,7 @@ export const schema: WeaverseComponentSchema = {
   type: "instagram",
   title: "Instagram",
   previewImage:
-    "https://cdn.shopify.com/s/files/1/0969/1650/4944/files/aspen-instagram.v1.webp?v=1798080340",
+    "https://cdn.shopify.com/s/files/1/0969/1650/4944/files/aspen-instagram.v1.webp?v=1798452868",
   settings: instagramSectionSettings,
   childTypes: ["instagram--content", "instagram--slider"],
   presets: {

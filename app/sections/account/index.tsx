@@ -105,6 +105,8 @@ export default AccountSection;
 export const schema = createSchema({
   type: "account",
   title: "Account",
+  previewImage:
+    "https://cdn.shopify.com/s/files/1/0969/1650/4944/files/aspen-account.v1.webp?v=1798452866",
   limit: 1,
   enabled: ({ page }) => page.type === "CUSTOM",
   childTypes: ["account-orders", "account-details", "account-address-book"],
