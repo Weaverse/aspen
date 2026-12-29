@@ -235,15 +235,51 @@ function MoveSubmenu({
   );
 }
 
-function purchaseLabelClassName(
-  bagOnlyOnMobile: boolean,
-  compactGridAction: boolean,
-) {
-  return cn(
-    "min-w-0 truncate",
-    compactGridAction &&
-      "@max-wishlist-grid-actions/wishlist-grid:overflow-visible @max-wishlist-grid-actions/wishlist-grid:whitespace-normal @max-wishlist-grid-actions/wishlist-grid:text-balance",
-    bagOnlyOnMobile && "max-md:sr-only",
+function GridPurchaseContent({ label }: { label: string }) {
+  const labelRef = useRef<HTMLSpanElement>(null);
+  const iconRef = useRef<SVGSVGElement>(null);
+  const [iconOnly, setIconOnly] = useState(false);
+
+  useLayoutEffect(() => {
+    const text = labelRef.current;
+    const icon = iconRef.current;
+    const button = text?.closest("button");
+    if (!text || !icon || !button) {
+      return;
+    }
+
+    const update = () => {
+      const { paddingLeft, paddingRight, columnGap } = getComputedStyle(button);
+      const availableWidth =
+        button.clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight);
+      const contentWidth =
+        text.getBoundingClientRect().width +
+        icon.getBoundingClientRect().width +
+        parseFloat(columnGap);
+      setIconOnly(contentWidth > availableWidth);
+    };
+
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(button);
+    observer.observe(text);
+    return () => observer.disconnect();
+  }, [label]);
+
+  return (
+    <>
+      <span className={iconOnly ? "sr-only" : "min-w-0 truncate"} title={label}>
+        <span ref={labelRef} className="inline-block whitespace-nowrap">
+          {label}
+        </span>
+      </span>
+      <BagIcon
+        ref={iconRef}
+        aria-hidden="true"
+        size={14}
+        className="shrink-0"
+      />
+    </>
   );
 }
 
@@ -340,12 +376,14 @@ export function WishlistPageItem({
     ? t("wishlist.addToBag")
     : t("product.unavailable");
   const mobileGridBagOnly = canPurchase && overlay && !list;
-  const purchaseContent = (
+  const purchaseContent = compactGridAction ? (
+    <GridPurchaseContent label={purchaseLabel} />
+  ) : (
     <>
       <span
-        className={purchaseLabelClassName(
-          Boolean(mobileGridBagOnly),
-          compactGridAction,
+        className={cn(
+          "min-w-0 truncate",
+          mobileGridBagOnly && "max-md:sr-only",
         )}
         title={purchaseLabel}
       >
@@ -615,9 +653,8 @@ export function WishlistPageItem({
         <Link
           to={href}
           className={cn(
-            "block wrap-anywhere text-start font-semibold uppercase",
-            list && !overlay && "leading-(--text-sm--line-height)",
-            !list && "leading-(--body-base-line-height) text-body",
+            "block wrap-anywhere text-start leading-(--text-sm--line-height) font-semibold uppercase",
+            !list && "text-body",
             unavailableText,
           )}
         >
