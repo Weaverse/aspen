@@ -43,6 +43,8 @@ export interface RobotsOptions {
 export interface SeoConfig {
   /** Document title; rendered through `titleTemplate`. */
   title?: Maybe<string>;
+  /** Preserve external titles as text during localization and template substitution. */
+  titleIsLiteral?: boolean;
   /** Template with a `%s` placeholder for the title. */
   titleTemplate?: Maybe<string> | null;
   /** Image URLs and structured image, video, or audio metadata. */
@@ -130,14 +132,21 @@ function ensureArray<T>(value: T | T[]): T[] {
   return Array.isArray(value) ? value : [value];
 }
 
-function renderTitle(template: SeoConfig["titleTemplate"], title: unknown) {
+function renderTitle(
+  template: SeoConfig["titleTemplate"],
+  title: unknown,
+  titleIsLiteral: SeoConfig["titleIsLiteral"],
+) {
   if (!title) {
     return;
   }
   if (!template) {
     return title;
   }
-  return template.replace("%s", String(title));
+  const text = String(title);
+  return titleIsLiteral
+    ? template.replace("%s", () => text)
+    : template.replace("%s", text);
 }
 
 function inferMimeType(url: Maybe<string> | undefined) {
@@ -245,6 +254,11 @@ export function getSeoMeta(
         delete current[key];
       }
     }
+    if (current.title) {
+      current.titleIsLiteral = input.titleIsLiteral;
+    } else {
+      delete current.titleIsLiteral;
+    }
     let { jsonLd } = current;
     if (!jsonLd) {
       return { ...acc, ...current };
@@ -266,6 +280,7 @@ export function getSeoMeta(
         let title = renderTitle(
           seo.titleTemplate,
           validate(SCHEMA.title, seo.title),
+          seo.titleIsLiteral,
         );
         if (!title) {
           break;
