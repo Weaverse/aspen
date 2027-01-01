@@ -21,6 +21,10 @@ import type { ProductQuery } from "../app/graphql/storefront-types";
 import { meta as rootMeta } from "../app/root";
 import routes from "../app/routes";
 import * as customRoute from "../app/routes/($locale).$";
+import {
+  loader as allProductsLoader,
+  meta as allProductsMeta,
+} from "../app/routes/($locale).products._index";
 import { getSeoMeta } from "../app/utils/seo-meta";
 import {
   localizedSeoMeta,
@@ -344,6 +348,76 @@ test("root meta handles missing loader data on a 404", () => {
   assert.deepEqual(rootMeta(metaArgs), []);
 
   assert.deepEqual(localizedSeoMeta([], null, undefined), []);
+});
+
+test("All Products translates its title for the tab and social metadata", async () => {
+  const pathname = "/products";
+  const products = {
+    nodes: [],
+    pageInfo: { hasNextPage: false, hasPreviousPage: false },
+  };
+  const request = new Request(`https://store.example${pathname}`);
+  const { seo } = await allProductsLoader({
+    request,
+    url: new URL(request.url),
+    pattern: pathname,
+    params: {},
+    context: {
+      storefront: { graphql: async () => ({ data: { products } }) },
+      weaverse: { loadPage: async () => ({}) },
+    } as unknown as Parameters<typeof allProductsLoader>[0]["context"],
+  });
+
+  const cases = [
+    { merchantOverrides: undefined, title: "All Products | Collection" },
+    {
+      merchantOverrides: {
+        seo: {
+          allProducts: "Tous nos produits",
+          collectionTemplate: "%s | Catalogue",
+        },
+      },
+      title: "Tous nos produits | Catalogue",
+    },
+  ];
+
+  for (const { merchantOverrides, title } of cases) {
+    const rootData = { weaverseTheme: { merchantOverrides } };
+    const routeData = { seo };
+    const metaArgs = {
+      data: routeData,
+      loaderData: routeData,
+      location: { pathname, search: "", hash: "", key: "default", state: null },
+      params: {},
+      matches: [
+        {
+          id: "root",
+          pathname: "/",
+          params: {},
+          data: rootData,
+          loaderData: rootData,
+          meta: [],
+        },
+      ],
+    };
+    const metadata = allProductsMeta(
+      metaArgs as unknown as Parameters<typeof allProductsMeta>[0],
+    );
+
+    assert.deepEqual(
+      metadata.filter(
+        (tag) =>
+          "title" in tag ||
+          ("property" in tag &&
+            (tag.property === "og:title" || tag.property === "twitter:title")),
+      ),
+      [
+        { title },
+        { property: "og:title", content: title },
+        { property: "twitter:title", content: title },
+      ],
+    );
+  }
 });
 
 test("Collection and Blog keep literal Shopify SEO titles and fallback names", () => {

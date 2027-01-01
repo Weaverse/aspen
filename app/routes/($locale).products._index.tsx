@@ -128,6 +128,7 @@ export const meta: MetaFunction<typeof loader> = ({ data, matches }) => {
   return localizedSeoMeta(matches, {
     ...data.seo,
     title: "seo.allProducts",
+    titleIsLiteral: false,
     description: "seo.allProductsDescription",
   } as SeoConfig);
 };
