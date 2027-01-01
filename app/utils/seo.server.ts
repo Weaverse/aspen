@@ -372,8 +372,10 @@ function collection({
   collection: CollectionRequiredFields;
   url: Request["url"];
 }): SeoConfig {
+  const seoTitle = collectionData?.seo?.title;
   return {
-    title: collectionData?.seo?.title,
+    title: seoTitle?.trim() ? seoTitle : collectionData?.title,
+    titleIsLiteral: true,
     description: truncate(
       collectionData?.seo?.description ?? collectionData?.description ?? "",
     ),
@@ -491,8 +493,10 @@ function blog({
   blog: Pick<Blog, "seo" | "title">;
   url: Request["url"];
 }): SeoConfig {
+  const seoTitle = blogData?.seo?.title;
   return {
-    title: blogData?.seo?.title,
+    title: seoTitle?.trim() ? seoTitle : blogData?.title,
+    titleIsLiteral: true,
     description: truncate(blogData?.seo?.description || ""),
     titleTemplate: "seo.blogTemplate",
     url,

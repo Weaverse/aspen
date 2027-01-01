@@ -39,7 +39,7 @@ export function getMetaTranslator(matches: Match[]) {
   };
 }
 
-// Resolve the theme's seo.* keys while preserving descriptions marked as literal.
+// Resolve theme SEO keys while preserving titles and descriptions marked as literal.
 export function localizedSeoMeta(
   matches: Match[],
   ...configs: (SeoConfig | null | undefined)[]
@@ -75,7 +75,8 @@ export function localizedSeoMeta(
           Object.fromEntries(
             Object.entries(config).map(([key, value]) => [
               key,
-              descriptionIsLiteral && key === "description"
+              (descriptionIsLiteral && key === "description") ||
+              (config.titleIsLiteral && key === "title")
                 ? value
                 : resolve(value),
             ]),

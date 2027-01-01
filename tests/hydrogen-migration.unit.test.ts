@@ -21,6 +21,10 @@ import type { ProductQuery } from "../app/graphql/storefront-types";
 import { meta as rootMeta } from "../app/root";
 import routes from "../app/routes";
 import * as customRoute from "../app/routes/($locale).$";
+import {
+  loader as allProductsLoader,
+  meta as allProductsMeta,
+} from "../app/routes/($locale).products._index";
 import { getSeoMeta } from "../app/utils/seo-meta";
 import {
   localizedSeoMeta,
@@ -175,6 +179,7 @@ test("product cards use the featured image and inherit the merchant site name", 
   );
   const image = "https://store.example/assets/featured.webp";
   for (const tag of [
+    { title: "Chair" },
     { property: "og:type", content: "product" },
     { property: "og:site_name", content: "Merchant" },
     { property: "og:image", content: image },
@@ -343,6 +348,163 @@ test("root meta handles missing loader data on a 404", () => {
   assert.deepEqual(rootMeta(metaArgs), []);
 
   assert.deepEqual(localizedSeoMeta([], null, undefined), []);
+});
+
+test("All Products translates its title for the tab and social metadata", async () => {
+  const pathname = "/products";
+  const products = {
+    nodes: [],
+    pageInfo: { hasNextPage: false, hasPreviousPage: false },
+  };
+  const request = new Request(`https://store.example${pathname}`);
+  const { seo } = await allProductsLoader({
+    request,
+    url: new URL(request.url),
+    pattern: pathname,
+    params: {},
+    context: {
+      storefront: { graphql: async () => ({ data: { products } }) },
+      weaverse: { loadPage: async () => ({}) },
+    } as unknown as Parameters<typeof allProductsLoader>[0]["context"],
+  });
+
+  const cases = [
+    { merchantOverrides: undefined, title: "All Products | Collection" },
+    {
+      merchantOverrides: {
+        seo: {
+          allProducts: "Tous nos produits",
+          collectionTemplate: "%s | Catalogue",
+        },
+      },
+      title: "Tous nos produits | Catalogue",
+    },
+  ];
+
+  for (const { merchantOverrides, title } of cases) {
+    const rootData = { weaverseTheme: { merchantOverrides } };
+    const routeData = { seo };
+    const metaArgs = {
+      data: routeData,
+      loaderData: routeData,
+      location: { pathname, search: "", hash: "", key: "default", state: null },
+      params: {},
+      matches: [
+        {
+          id: "root",
+          pathname: "/",
+          params: {},
+          data: rootData,
+          loaderData: rootData,
+          meta: [],
+        },
+      ],
+    };
+    const metadata = allProductsMeta(
+      metaArgs as unknown as Parameters<typeof allProductsMeta>[0],
+    );
+
+    assert.deepEqual(
+      metadata.filter(
+        (tag) =>
+          "title" in tag ||
+          ("property" in tag &&
+            (tag.property === "og:title" || tag.property === "twitter:title")),
+      ),
+      [
+        { title },
+        { property: "og:title", content: title },
+        { property: "twitter:title", content: title },
+      ],
+    );
+  }
+});
+
+test("Collection and Blog keep literal Shopify SEO titles and fallback names", () => {
+  const url = "https://store.example/";
+  const root = {
+    id: "root",
+    data: { seo: { title: "Merchant", siteName: "Merchant" } },
+  };
+  const cases = [
+    { seoTitle: "Shopify SEO title" },
+    { seoTitle: null },
+    { seoTitle: undefined },
+    { seoTitle: "" },
+    { seoTitle: " \n\t" },
+    { fallbackName: "seo.home" },
+    { fallbackName: "Furniture $& lighting" },
+    { seoTitle: "seo.home" },
+    { seoTitle: "Furniture $& lighting" },
+  ];
+  for (const { seoTitle, fallbackName } of cases) {
+    const collectionTitle = fallbackName ?? "Beds";
+    const blogTitle = fallbackName ?? "Journal";
+    const collection = {
+      title: collectionTitle,
+      handle: "beds",
+      seo: { title: seoTitle },
+      products: { nodes: [] },
+    } as Parameters<typeof seoPayload.collection>[0]["collection"];
+    const blog = { title: blogTitle, seo: { title: seoTitle } };
+    const collectionSeo = seoPayload.collection({ collection, url });
+    const blogSeo = seoPayload.blog({ blog, url });
+    const customTitle = seoTitle?.trim() ? seoTitle : undefined;
+
+    for (const { tags, title } of [
+      {
+        tags: localizedSeoMetaFromMatches([
+          root,
+          { id: "collection", data: { seo: collectionSeo } },
+        ]),
+        title: `${customTitle ?? collectionTitle} | Collection`,
+      },
+      {
+        tags: localizedSeoMeta([root], blogSeo),
+        title: `${customTitle ?? blogTitle} | Blog`,
+      },
+    ]) {
+      assert.deepEqual(
+        tags.filter(
+          (tag) =>
+            "title" in tag ||
+            ("property" in tag &&
+              (tag.property === "og:title" ||
+                tag.property === "twitter:title")),
+        ),
+        [
+          { title },
+          { property: "og:title", content: title },
+          { property: "twitter:title", content: title },
+        ],
+        `Shopify SEO title ${JSON.stringify(seoTitle)} should render as ${title}`,
+      );
+    }
+  }
+});
+
+test("Article and Page keep their own title fallback and Shopify SEO title precedence", () => {
+  const url = "https://store.example/";
+  for (const seoTitle of ["Shopify SEO title", null]) {
+    const article = {
+      title: "Design notes",
+      seo: { title: seoTitle },
+    } as Parameters<typeof seoPayload.article>[0]["article"];
+    const page = { title: "About", seo: { title: seoTitle } };
+
+    assert.deepEqual(
+      localizedSeoMeta([], seoPayload.article({ article, url })).find(
+        (tag) => "title" in tag,
+      ),
+      { title: `${seoTitle ?? article.title} | Journal` },
+    );
+    assert.deepEqual(
+      localizedSeoMeta([], seoPayload.page({ page, url })).find(
+        (tag) => "title" in tag,
+      ),
+      { title: `${seoTitle ?? page.title} | Page` },
+    );
+  }
 });
 
 test("homepage SEO uses the store description and preserves the title", () => {
